@@ -45,6 +45,21 @@
       g.appendChild(el("text", { x: e.x + e.w / 2, y: e.y + e.h / 2, "text-anchor": "middle", "font-size": Math.max(10, Math.min(22, e.h / 3)), fill: "#333333", "font-family": "sans-serif" }, why));
       return;
     }
+    if (e.type === "chart") {
+      var cl = S.chartLayout(e), tc = S.onFill(S.bgOf(d, si)), P = cl.plot, bc = S.color(d, e);
+      function ctext(t, x, y, size, anchor) { g.appendChild(el("text", { x: x, y: y, "font-size": size, fill: tc, "font-family": "sans-serif", "text-anchor": anchor }, t)); }
+      g.appendChild(el("line", { x1: P.x, y1: P.y, x2: P.x, y2: P.y + P.h, stroke: tc, "stroke-width": 1 }));
+      g.appendChild(el("line", { x1: P.x, y1: cl.y0, x2: P.x + P.w, y2: cl.y0, stroke: tc, "stroke-width": 1 }));
+      cl.ticks.forEach(function (t) { ctext(t.text, P.x - 4, t.y + cl.fs * 0.3, cl.fs, "end"); });
+      if (cl.title) ctext(cl.title.text, cl.title.x, cl.title.y, cl.fs * 1.2, "middle");
+      cl.labels.forEach(function (l) { ctext(l.text, l.x, l.y, cl.fs, "middle"); });
+      if (e.kind === "bar") cl.bars.forEach(function (b) { if (b.h > 0) g.appendChild(el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: bc, stroke: tc, "stroke-width": 1 })); });
+      else {
+        if (cl.pts.length > 1) g.appendChild(el("polyline", { points: cl.pts.map(function (q) { return q.x + "," + q.y; }).join(" "), fill: "none", stroke: bc, "stroke-width": 2 }));
+        cl.pts.forEach(function (q) { g.appendChild(el("rect", { x: q.x - 3, y: q.y - 3, width: 6, height: 6, fill: bc, stroke: tc, "stroke-width": 1 })); });
+      }
+      return;
+    }
     if (e.type === "table") {
       var lay = S.tableLayout(e), hc = S.color(d, e), fg = S.onFill(S.bgOf(d, si));
       lay.cells.forEach(function (c) {
@@ -174,7 +189,7 @@
     });
     $("sl-items-empty").hidden = tgt().length > 0;
     var e = sel(), props = $("sl-props"); props.disabled = !e; $("sl-del-el").disabled = !e; $("sl-dup-el").disabled = !e; [].forEach.call(document.querySelectorAll("[data-align]"), function (b) { b.disabled = !e; }); $("sl-copy-el").disabled = !e || editMaster; $("sl-cut-el").disabled = !e || editMaster; $("sl-paste-el").disabled = !clip || editMaster;
-    var isPic = !!(e && e.type === "image"), isTb = !!(e && e.type === "table"); ["sl-size", "sl-fill"].forEach(function (id) { $(id).disabled = isPic; }); ["sl-bold", "sl-italic", "sl-underline", "sl-align"].forEach(function (id) { $(id).disabled = isPic || isTb; }); $("sl-text").disabled = isTb; tblDraw(isTb ? e : null);
+    var isPic = !!(e && e.type === "image"), isTb = !!(e && (e.type === "table" || e.type === "chart")), isCh = !!(e && e.type === "chart"); ["sl-size", "sl-fill"].forEach(function (id) { $(id).disabled = isPic; }); ["sl-bold", "sl-italic", "sl-underline", "sl-align"].forEach(function (id) { $(id).disabled = isPic || isTb; }); $("sl-text").disabled = isTb; tblDraw(e && e.type === "table" ? e : null); chartDraw(isCh ? e : null);
     $("sl-export-warn").hidden = !deckHashes(d).length;
     $("sl-text-label").textContent = isPic ? "Description (for screen readers, not drawn)" : "Text";
     var pos = e ? tgt().indexOf(e) : -1; $("sl-back").disabled = pos <= 0; $("sl-fwd").disabled = pos < 0 || pos >= tgt().length - 1; $("sl-tofront").disabled = pos < 0 || pos >= tgt().length - 1; $("sl-toback").disabled = pos <= 0;
@@ -239,6 +254,48 @@
     selId = res.id; apply(res.deck, "Added a table with " + r + " rows and " + c + " columns.");
   });
   // The cell editor for the selected table: one box per cell, the header switch, and row and column buttons. Boxes are rebuilt only when the grid shape changes, so typing and Tab are not interrupted.
+  // ---- Chart panel: kind, title, one label and one number per point, add or remove the last point. Boxes are rebuilt only when the number of points changes. ----
+  var chShape = "";
+  function chAct(act, note) { var e = sel(); if (!e || e.type !== "chart") return; var r = S.ops.chartEdit(H.deck, cur, e.id, act); if (!r) { status.textContent = "That change is not allowed. Nothing changed."; chartDraw(e); return; } apply(r, note); }
+  function chartDraw(e) {
+    var box = $("sl-chart"); box.hidden = !e; if (!e) { chShape = ""; $("sl-chart-pts").textContent = ""; return; }
+    var n = e.cats.length, shape = e.id + ":" + n, host = $("sl-chart-pts");
+    if (shape !== chShape) {
+      chShape = shape; host.textContent = "";
+      for (var k = 0; k < n; k++) { var row = document.createElement("div"); row.className = "slide-tools";
+        var ci = document.createElement("input"); ci.type = "text"; ci.maxLength = S.MAX_CAT; ci.dataset.k = String(k); ci.dataset.f = "cat"; ci.setAttribute("aria-label", "Label for value " + (k + 1));
+        var vi = document.createElement("input"); vi.type = "text"; vi.inputMode = "decimal"; vi.maxLength = 24; vi.dataset.k = String(k); vi.dataset.f = "val"; vi.setAttribute("aria-label", "Number for value " + (k + 1));
+        [ci, vi].forEach(function (inp) {
+          inp.addEventListener("input", function () { this.dataset.dirty = "1"; });
+          inp.addEventListener("blur", function () { var c2 = sel(); if (c2 && c2.type === "chart" && c2.cats[+this.dataset.k] !== undefined && this.value === (this.dataset.f === "cat" ? c2.cats[+this.dataset.k] : String(c2.vals[+this.dataset.k]))) delete this.dataset.dirty; });
+          inp.addEventListener("change", function () {
+            var at = +this.dataset.k; delete this.dataset.dirty;
+            if (this.dataset.f === "cat") { chAct({ op: "cat", at: at, text: this.value }, "Label " + (at + 1) + " set."); return; }
+            var t = this.value.trim(), num = t === "" ? NaN : Number(t);
+            if (!isFinite(num) || Math.abs(num) > S.MAX_VAL) { status.textContent = "Value " + (at + 1) + " must be a number up to " + S.MAX_VAL + " in size. Nothing changed."; chartDraw(sel()); return; }
+            chAct({ op: "val", at: at, num: num }, "Value " + (at + 1) + " set.");
+          });
+          row.appendChild(inp); });
+        host.appendChild(row); }
+    }
+    [].forEach.call(host.querySelectorAll("input"), function (inp) { if (!inp.dataset.dirty) inp.value = inp.dataset.f === "cat" ? e.cats[+inp.dataset.k] : String(e.vals[+inp.dataset.k]); });
+    if (document.activeElement !== $("sl-chart-title") || !$("sl-chart-title").dataset.dirty) $("sl-chart-title").value = e.title;
+    $("sl-chart-kind").value = e.kind; $("sl-chart-addpt").disabled = n >= S.MAX_PTS; $("sl-chart-delpt").disabled = n <= 1;
+    var cl = S.chartLayout(e); $("sl-chart-note").textContent = cl.cutN ? cl.cutN + (cl.cutN === 1 ? " label is" : " labels are") + " shown shortened with ... because the text does not fit. The full text is kept. Make the chart wider or the font smaller." : (cl.shrunk ? "The font is drawn smaller than " + e.size + " so the chart fits." : "");
+  }
+  $("sl-chart-title").addEventListener("input", function () { this.dataset.dirty = "1"; });
+  $("sl-chart-title").addEventListener("change", function () { delete this.dataset.dirty; chAct({ op: "title", text: this.value }, "Chart title set."); });
+  $("sl-chart-kind").addEventListener("change", function () { chAct({ op: "kind", kind: this.value }, "Chart kind set."); });
+  $("sl-chart-addpt").addEventListener("click", function () { chAct({ op: "addPoint" }, "Value added."); });
+  $("sl-chart-delpt").addEventListener("click", function () { chAct({ op: "delPoint" }, "Last value removed."); });
+  $("sl-add-chart").addEventListener("click", function () {
+    if (unreadable) return;
+    if (editMaster) { status.textContent = "Charts cannot go on the master. Leave the master to add one to a slide."; return; }
+    var n = parseInt($("sl-chart-new-n").value, 10), kind = $("sl-chart-new-kind").value;
+    if (!(n >= 1 && n <= S.MAX_PTS)) { status.textContent = "A chart has 1 to " + S.MAX_PTS + " values."; return; }
+    var res = S.ops.addChart(H.deck, cur, kind, n); if (!res) { status.textContent = "A slide holds up to " + S.MAX_EL + " items."; return; }
+    selId = res.id; apply(res.deck, "Added a " + kind + " chart with " + n + " values.");
+  });
   var tblShape = "";
   function tblAct(act, note) { var e = sel(); if (!e || e.type !== "table") return; apply(S.ops.tableEdit(H.deck, cur, e.id, act), note); }
   function tblDraw(e) {

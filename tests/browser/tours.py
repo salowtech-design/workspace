@@ -358,6 +358,7 @@ def register(g):
     register_slides_versions(g)
     register_slides_versions_pics(g)
     register_slides_table(g)
+    register_slides_chart(g)
     register_slides_paste(g)
     register_slides_align(g)
     register_sheets_tab_dup(g)
@@ -9205,3 +9206,66 @@ def register_slides_table(g):
                    expect=lambda: pg.is_visible("#sl-unreadable") and "only one" in pg.evaluate("(k) => localStorage.getItem(k)", key), wait=1500)
         run_tour(ctx, "slides_table", body, notes="Headless Chromium 390x844 emulated. A table item in the real Slides page. One run.")
     g["DRILLS"]["tour_slides_table"] = tour
+
+
+def register_slides_chart(g):
+    """A chart item in the real Slides page: add, type labels and signed numbers, a bad number refused, kind switch, a dark background, Undo with focus, find and replace, reload, bad store."""
+    APP = g["APP"]
+
+    def tour(ctx):
+        def body(t, pg):
+            pg.on("pageerror", lambda e: print("PGERR-STACK", str(getattr(e, "stack", e))[:500].replace("\n", " | ")))
+            pg.goto(APP + "/slides/")
+            pg.evaluate("localStorage.clear()")
+            pg.goto(APP + "/slides/")
+            pg.wait_for_selector("#sl-add-text", timeout=15000)
+            key = pg.evaluate("() => document.getElementById('slide-root').dataset.storeKey")
+            deck = lambda: json.loads(pg.evaluate("(k) => localStorage.getItem(k)", key))
+            ch = lambda: [e for e in deck()["slides"][0]["elements"] if e["type"] == "chart"]
+            box = lambda f, k: pg.locator('#sl-chart-pts input[data-f="%s"][data-k="%d"]' % (f, k))
+            svgtext = lambda: pg.inner_text("#sl-canvas-wrap")
+            def snapfull(name):
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.wait_for_timeout(300)
+                r = pg.evaluate("() => { const a = document.getElementById('sl-canvas-wrap').getBoundingClientRect(), b = document.getElementById('sl-chart').getBoundingClientRect(); return [a.top + scrollY, b.bottom + scrollY]; }")
+                pg.screenshot(path=os.path.join(out, name + ".png"), full_page=True, clip={"x": 0, "y": max(0, r[0] - 10), "width": 390, "height": r[1] - r[0] + 20})
+            t.step("Add a 4 value bar chart: stored, version 14, 4 label boxes and 4 number boxes, text style controls off", lambda: (pg.click("#sl-add-chart"), pg.wait_for_timeout(400)),
+                   expect=lambda: len(ch()) == 1 and deck()["v"] == 14 and ch()[0]["kind"] == "bar" and pg.locator("#sl-chart-pts input").count() == 8 and pg.is_visible("#sl-chart") and pg.is_disabled("#sl-text") and pg.is_disabled("#sl-bold"), wait=1500)
+            def typedata():
+                pg.fill("#sl-chart-title", "Mixed sign figures"); pg.press("#sl-chart-title", "Tab"); pg.wait_for_timeout(150)
+                for k, (lab, num) in enumerate([("Jan", "12"), ("Feb", "-5.5"), ("March sales long label", "0"), ("Apr", "3.25")]):
+                    box("cat", k).fill(lab); box("cat", k).press("Tab"); box("val", k).fill(num); box("val", k).press("Tab"); pg.wait_for_timeout(120)
+            t.step("Type a title, labels and signed numbers: stored exactly (12, -5.5, 0, 3.25), stage shows the title, the axis numbers 12, 0 and -5.5, and a shortened label", typedata,
+                   expect=lambda: ch()[0]["vals"] == [12, -5.5, 0, 3.25] and ch()[0]["title"] == "Mixed sign figures" and ch()[0]["cats"][2] == "March sales long label" and all(x in svgtext() for x in ["Mixed sign figures", "-5.5", "12", "Jan"]) and "March sales long label" not in svgtext(), wait=1500)
+            t.step("A number that is not a number is refused: the store is unchanged, the box shows the old number again, and the page says so", lambda: (box("val", 1).fill("abc"), box("val", 1).press("Tab"), pg.wait_for_timeout(300)),
+                   expect=lambda: ch()[0]["vals"][1] == -5.5 and box("val", 1).input_value() == "-5.5" and "must be a number" in pg.inner_text("#sl-status"), wait=1200)
+            t.step("A number past 1,000,000,000 is refused the same way", lambda: (box("val", 0).fill("2000000000"), box("val", 0).press("Tab"), pg.wait_for_timeout(300)),
+                   expect=lambda: ch()[0]["vals"][0] == 12 and box("val", 0).input_value() == "12", wait=1200)
+            t.step("Kind to line: stored, and the stage draws a polyline and no bars", lambda: (pg.select_option("#sl-chart-kind", "line"), pg.wait_for_timeout(300)),
+                   expect=lambda: ch()[0]["kind"] == "line" and pg.locator("#sl-canvas-wrap svg polyline").count() == 1, wait=1200)
+            t.step("Night background on the light theme: the chart text and axes use the light colour, full 390 px page frame saved", lambda: (pg.select_option("#sl-bg", label="Night"), pg.wait_for_timeout(400), snapfull("slides_chart_night390")),
+                   expect=lambda: pg.evaluate("() => { const t = document.querySelector('#sl-canvas-wrap svg text'); return !!t && t.getAttribute('fill') === '#ffffff'; }"), wait=1200)
+            def stale():
+                box("val", 2).fill("9"); box("val", 2).press("Enter"); pg.wait_for_timeout(300)
+                pg.evaluate("() => document.getElementById('sl-undo').click()"); pg.wait_for_timeout(300)
+            t.step("Enter commits a number and keeps focus; Undo (without blur) puts the old number back in that box, and leaving it does not write the stale number again", stale,
+                   expect=lambda: box("val", 2).input_value() == "0" and ch()[0]["vals"][2] == 0 and (box("val", 2).press("Tab"), pg.wait_for_timeout(300)) and ch()[0]["vals"][2] == 0, wait=1200)
+            t.step("Add a value then Undo: 5 values with 10 boxes, then back to 4", lambda: (pg.click("#sl-chart-addpt"), pg.wait_for_timeout(300)),
+                   expect=lambda: len(ch()[0]["vals"]) == 5 and pg.locator("#sl-chart-pts input").count() == 10, wait=1200)
+            t.step("Undo the added value", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(300)), expect=lambda: len(ch()[0]["vals"]) == 4 and pg.locator("#sl-chart-pts input").count() == 8, wait=1200)
+            t.step("Find and replace reaches the title: find 'figures' gives 1 match, Replace in all slides changes the stored title, Undo restores it", lambda: (pg.evaluate("() => { document.getElementById('sl-find').open = true; }"), pg.fill("#sl-find-q", "figures"), pg.fill("#sl-find-r", "data"), pg.click("#sl-find-go"), pg.wait_for_timeout(200)),
+                   expect=lambda: "1 match" in pg.inner_text("#sl-find-status"), wait=1200)
+            t.step("Replace in all slides", lambda: (pg.click("#sl-rep-all"), pg.wait_for_timeout(400)), expect=lambda: ch()[0]["title"] == "Mixed sign data" and pg.input_value("#sl-chart-title") == "Mixed sign data", wait=1200)
+            t.step("Undo the replace", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(400)), expect=lambda: ch()[0]["title"] == "Mixed sign figures", wait=1200)
+            t.step("Find does not match a number: find '3.25' gives no matches", lambda: (pg.fill("#sl-find-q", "3.25"), pg.click("#sl-find-go"), pg.wait_for_timeout(200)),
+                   expect=lambda: "No matches" in pg.inner_text("#sl-find-status") or "0 match" in pg.inner_text("#sl-find-status"), wait=1200)
+            t.step("Reload: the chart is still there, the item list names it, version 14", lambda: (pg.reload(), pg.wait_for_selector("#sl-add-text", timeout=15000), pg.wait_for_timeout(500)),
+                   expect=lambda: len(ch()) == 1 and ch()[0]["vals"] == [12, -5.5, 0, 3.25] and "Line chart, 4 values" in pg.inner_text("#sl-items") and deck()["v"] == 14, wait=1500)
+            def badstore():
+                d = deck(); d["slides"][0]["elements"][0]["vals"][0] = "12"
+                pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(d)]); pg.reload(); pg.wait_for_selector("#sl-unreadable, #sl-add-text", timeout=15000); pg.wait_for_timeout(500)
+            t.step("A stored chart with a text number is refused: the deck is shown as unreadable, not blank, and the stored text is untouched", badstore,
+                   expect=lambda: pg.is_visible("#sl-unreadable") and '"12"' in pg.evaluate("(k) => localStorage.getItem(k)", key), wait=1500)
+        run_tour(ctx, "slides_chart", body, notes="Headless Chromium 390x844 emulated. A chart item in the real Slides page. One run.")
+    g["DRILLS"]["tour_slides_chart"] = tour

@@ -88,3 +88,16 @@ def test_slides_table_rows_pass_in_node():
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "49/49 slides table rows passed" in r.stdout
+
+
+def test_slides_chart_rows_pass_in_node():
+    assert shutil.which("node"), "node is required to run the slides chart rows"
+    r = subprocess.run(  # noqa: S603
+        [shutil.which("node"), str(ROOT / "tests/js/slides_chart.js")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "42/42 slides chart rows passed" in r.stdout

@@ -14,7 +14,7 @@
     function can(ch) { return set[ch.codePointAt(0)] === true; }
     function scan(els, label) {
       els.forEach(function (e, j) {
-        var txt = e.type === "table" ? e.cells.map(function (r) { return r.join(" "); }).join(" ") : e.text;
+        var txt = e.type === "table" ? e.cells.map(function (r) { return r.join(" "); }).join(" ") : e.type === "chart" ? [e.title].concat(e.cats).join(" ") : e.text;
         if (!txt || e.type === "image") return;
         var seen = [];
         Array.from(txt).forEach(function (ch) { if (!/\s/.test(ch) && !can(ch) && seen.indexOf(ch) < 0) seen.push(ch); });
@@ -79,12 +79,28 @@
             c.lines.forEach(function (ln, k) { pg.drawText(ln, { x: c.x + 4, y: H - (c.y + 3 + lay.fs + k * lay.lh), size: lay.fs, font: f, color: col }); });
           });
         }
+        // A chart: axis and zero line, bars (filled in the item's colour, outlined) or a polyline with square marks, tick numbers, one label per point and the title, as laid out by the model.
+        function drawChart(pg, e, si) {
+          var lay = S.chartLayout(e), tcol = rgbOf(L, S.onFill(S.bgOf(deck, si))), fcol = rgbOf(L, S.color(deck, e)), fs = lay.fs, P = lay.plot;
+          function tx(t, x, y, size, anchor) { var w = font.widthOfTextAtSize(t, size); pg.drawText(t, { x: anchor === "mid" ? x - w / 2 : anchor === "end" ? x - w : x, y: H - y, size: size, font: font, color: tcol }); }
+          pg.drawLine({ start: { x: P.x, y: H - P.y }, end: { x: P.x, y: H - (P.y + P.h) }, thickness: 1, color: tcol });
+          pg.drawLine({ start: { x: P.x, y: H - lay.y0 }, end: { x: P.x + P.w, y: H - lay.y0 }, thickness: 1, color: tcol });
+          lay.ticks.forEach(function (t) { tx(t.text, P.x - 4, t.y + fs * 0.3, fs, "end"); });
+          if (lay.title) tx(lay.title.text, lay.title.x, lay.title.y, fs * 1.2, "mid");
+          lay.labels.forEach(function (l) { tx(l.text, l.x, l.y, fs, "mid"); });
+          if (e.kind === "bar") lay.bars.forEach(function (b) { if (b.h > 0) pg.drawRectangle({ x: b.x, y: H - b.y - b.h, width: b.w, height: b.h, color: fcol, borderColor: tcol, borderWidth: 1 }); });
+          else {
+            for (var k = 1; k < lay.pts.length; k++) pg.drawLine({ start: { x: lay.pts[k - 1].x, y: H - lay.pts[k - 1].y }, end: { x: lay.pts[k].x, y: H - lay.pts[k].y }, thickness: 2, color: fcol });
+            lay.pts.forEach(function (q) { pg.drawRectangle({ x: q.x - 3, y: H - q.y - 3, width: 6, height: 6, color: fcol, borderColor: tcol, borderWidth: 1 }); });
+          }
+        }
         deck.slides.forEach(function (s) {
           var pg = doc.addPage([W, H]);
           pg.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgbOf(L, S.bgOf(deck, deck.slides.indexOf(s))) });
           S.masterOf(deck, deck.slides.indexOf(s)).concat(s.elements).forEach(function (e) {
             if (e.type === "image") return drawPicture(pg, e);
             if (e.type === "table") return drawTable(pg, e, deck.slides.indexOf(s));
+            if (e.type === "chart") return drawChart(pg, e, deck.slides.indexOf(s));
             var c = S.color(deck, e);
             if (e.type === "rect") pg.drawRectangle({ x: e.x, y: H - e.y - e.h, width: e.w, height: e.h, color: rgbOf(L, c) });
             else if (e.type === "ellipse") pg.drawEllipse({ x: e.x + e.w / 2, y: H - e.y - e.h / 2, xScale: e.w / 2, yScale: e.h / 2, color: rgbOf(L, c) });

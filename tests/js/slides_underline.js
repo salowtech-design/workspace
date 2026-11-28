@@ -24,7 +24,7 @@ const J = (x) => JSON.stringify(x);
   const two = S.ops.duplicateSlide(u, 0);
   ok("duplicate slide keeps underline", two.slides[1].elements[0].u === true);
   ok("a hand-written u that is not true is dropped, not kept", (() => { const raw = JSON.parse(J(d)); raw.slides[0].elements[0].u = "true"; const v = S.validate(raw); return v && v.slides[0].elements[0].u === undefined && v.v === 1; })());
-  ok("a version 12 file with u validates, and v14 is still refused", S.validate(u) !== null && S.validate(Object.assign(JSON.parse(J(u)), { v: 14 })) === null);
+  ok("a version 12 file with u validates, and v15 is still refused", S.validate(u) !== null && S.validate(Object.assign(JSON.parse(J(u)), { v: 15 })) === null);
   const img = JSON.parse(J(u)); img.slides[0].elements[0] = { id: id, type: "image", x: 0, y: 0, w: 100, h: 100, fill: "theme", text: "d", size: 32, img: "a".repeat(64), u: true };
   const vi = S.validate(img); ok("a picture never keeps u", vi && vi.slides[0].elements[0].u === undefined);
   const m1 = S.ops.master_addElement(d, "text"); const mid = m1.id;

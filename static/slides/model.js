@@ -10,7 +10,7 @@
   // (the slide's own and the master's, unless hidden) keeps a contrast of at least MIN_CONTRAST against it. Text drawn on a shape sits on the shape, so it is not counted.
   var BGS = [["#ffffff", "White"], ["#f4efe6", "Cream"], ["#e6eef7", "Pale blue"], ["#e7f3e9", "Pale green"], ["#fdf1d6", "Pale yellow"], ["#f6e3df", "Pale rose"], ["#1f2430", "Night"], ["#233a4d", "Deep blue"], ["#2e2a24", "Dark brown"], ["#3a2230", "Plum"]], MIN_CONTRAST = 4.5;
   var BG_HEX = BGS.map(function (b) { return b[0]; });
-  var TYPES = ["text", "rect", "ellipse", "image", "table"], MAX_TBL = 8, MAX_CELL = 60, HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
+  var TYPES = ["text", "rect", "ellipse", "image", "table", "chart"], MAX_TBL = 8, MAX_CELL = 60, MAX_PTS = 8, MAX_CAT = 30, MAX_CTITLE = 60, MAX_VAL = 1e9, CKINDS = ["bar", "line"], HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
   var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   var ID_RE = /^[A-Za-z0-9_-]{1,40}$/, MAX_SNAPSHOT_BYTES = 5000000;
   var seq = 0;
@@ -38,6 +38,7 @@
   function isImg(e) { return e.type === "image"; }
   function isU(e) { return e.u === true; }
   function isTbl(e) { return e.type === "table"; }
+  function isChart(e) { return e.type === "chart"; }
   function styled(e) { return e.b === true || e.i === true || has(e, "al"); }
   function fixEl(e, inMaster) {
     if (!e || typeof e !== "object" || TYPES.indexOf(e.type) < 0 || typeof e.id !== "string" || !ID_RE.test(e.id)) return null;
@@ -61,6 +62,14 @@
       }
       o.cells = rows; o.text = ""; if (e.hdr === true) o.hdr = true; return o;
     }
+    // A chart item: deck-owned typed data (not linked to Sheets). kind bar or line, 1 to 8 points, each a label (folded, cut at MAX_CAT) and a finite number whose size is at
+    // most MAX_VAL. Numbers are never cut or rounded: a bad number refuses the deck. The title is folded and cut at MAX_CTITLE. Not allowed in the master. Its own text stays empty.
+    if (e.type === "chart") {
+      if (inMaster || CKINDS.indexOf(e.kind) < 0 || !Array.isArray(e.cats) || !Array.isArray(e.vals) || !e.cats.length || e.cats.length > MAX_PTS || e.vals.length !== e.cats.length) return null;
+      var cs = [], vs = [];
+      for (var qi = 0; qi < e.cats.length; qi++) { if (typeof e.cats[qi] !== "string" || typeof e.vals[qi] !== "number" || !isFinite(e.vals[qi]) || Math.abs(e.vals[qi]) > MAX_VAL) return null; cs.push(cut(e.cats[qi].replace(/\s+/g, " "), MAX_CAT)); vs.push(e.vals[qi] === 0 ? 0 : e.vals[qi]); }
+      o.kind = e.kind; o.cats = cs; o.vals = vs; o.title = typeof e.title === "string" ? cut(e.title.replace(/\s+/g, " ").trim(), MAX_CTITLE) : ""; o.text = ""; return o;
+    }
     // Text style. Only set fields are kept, so an unstyled item serialises exactly as before and an unstyled deck stays version 1 to 3.
     if (e.b === true) o.b = true;
     if (e.i === true) o.i = true;
@@ -81,7 +90,7 @@
   }
   // returns a clean deck or null; unknown fields are dropped and numbers are clamped
   function validate(d) {
-    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
+    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
     var TRANS = ["none", "fade"], ids = Object.create(null), out = { v: 1, theme: has(THEMES, d.theme) ? d.theme : "light", slides: [] }, masterEls = [], anyHide = false, anyTrans = false, anyTspeed = false, anySpd = false, anyStyle = false, nImg = 0, anyAnim = false, anyAfter = false, anyBg = false, anyLay = false, outLays = null;
     if (has(d, "lays")) {
       var L0 = d.lays; if (!L0 || typeof L0 !== "object" || Array.isArray(L0)) return null; outLays = {};
@@ -157,6 +166,8 @@
     if (out.slides.some(function (s) { return s.elements.some(isU); }) || masterEls.some(isU)) out.v = 12;
     // Version 13 when a table is used: older code only knows 1 to 12 and refuses 13, so it never drops a table silently.
     if (out.slides.some(function (s) { return s.elements.some(isTbl); })) out.v = 13;
+    // Version 14 when a chart is used: older code only knows 1 to 13 and refuses 14, so it never drops a chart silently.
+    if (out.slides.some(function (s) { return s.elements.some(isChart); })) out.v = 14;
     return out;
   }
   // how many text fields in a raw (unvalidated) deck are longer than the limits and so will be shortened
@@ -168,6 +179,7 @@
       if (typeof s.notes === "string" && Array.from(s.notes).length > MAX_NOTES) n++;
       (Array.isArray(s.elements) ? s.elements : []).forEach(function (e) { if (e && typeof e.text === "string" && Array.from(e.text).length > MAX_TEXT) n++;
         // A table cell is cut at MAX_CELL after its whitespace is folded, exactly as fixEl does; each cell over the limit counts once.
+        if (e && e.type === "chart") { if (typeof e.title === "string" && Array.from(e.title.replace(/\s+/g, " ").trim()).length > MAX_CTITLE) n++; if (Array.isArray(e.cats)) e.cats.forEach(function (x) { if (typeof x === "string" && Array.from(x.replace(/\s+/g, " ")).length > MAX_CAT) n++; }); }
         if (e && e.type === "table" && Array.isArray(e.cells)) e.cells.forEach(function (rw) { if (Array.isArray(rw)) rw.forEach(function (x) { if (typeof x === "string" && Array.from(x.replace(/\s+/g, " ")).length > MAX_CELL) n++; }); }); });
     });
     return n;
@@ -225,7 +237,7 @@
       var n = copy(d), e = { id: uid(), type: "image", x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: w, h: h, fill: "theme", text: typeof alt === "string" ? cut(alt, MAX_TEXT) : "", size: 32, img: hash };
       n.slides[i].elements.push(e); return { deck: normVersion(n), id: e.id };
     },
-    addElement: function (d, i, type) { var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || TYPES.indexOf(type) < 0 || type === "image" || type === "table") return null; var n = copy(d), e = newEl(type); n.slides[i].elements.push(e); return { deck: n, id: e.id }; },
+    addElement: function (d, i, type) { var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || TYPES.indexOf(type) < 0 || type === "image" || type === "table" || type === "chart") return null; var n = copy(d), e = newEl(type); n.slides[i].elements.push(e); return { deck: n, id: e.id }; },
     updateElement: function (d, i, id, patch) {
       var s = d.slides[i]; if (!s) return null; var k = -1; s.elements.forEach(function (e, x) { if (e.id === id) k = x; }); if (k < 0) return null;
       var n = copy(d), merged = Object.assign({}, n.slides[i].elements[k]);
@@ -255,6 +267,26 @@
       else if (act.op === "addCol") { if (cols >= MAX_TBL) return null; e.cells.forEach(function (r) { r.push(""); }); }
       else if (act.op === "delCol") { if (cols <= 1) return null; e.cells.forEach(function (r) { r.pop(); }); }
       else if (act.op === "header") { if (typeof act.on !== "boolean") return null; if (act.on) e.hdr = true; else delete e.hdr; }
+      else return null;
+      var f = fixEl(e); if (!f) return null; n.slides[i].elements[k] = f; return normVersion(n);
+    },
+    // ---- Charts (deck version 14). Deck-owned typed data, bar or line, 1 to 8 points. Every change goes through fixEl. ----
+    addChart: function (d, i, kind, n0) {
+      var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || CKINDS.indexOf(kind) < 0 || !Number.isInteger(n0) || n0 < 1 || n0 > MAX_PTS) return null;
+      var cats = [], vals = [], seed = [3, 5, 2, 6, 4, 7, 1, 5]; for (var q = 0; q < n0; q++) { cats.push(String.fromCharCode(65 + q)); vals.push(seed[q]); }
+      var n = copy(d), e = { id: uid(), type: "chart", x: 120, y: 100, w: 720, h: 360, fill: "theme", text: "", size: 20, kind: kind, cats: cats, vals: vals, title: "" };
+      var f = fixEl(e); if (!f) return null; n.slides[i].elements.push(f); return { deck: normVersion(n), id: f.id };
+    },
+    // One edit of a chart: title, kind, one label (cat), one number (val), add a point or remove the last point. Null when out of range, not a finite number, or past the limits.
+    chartEdit: function (d, i, id, act) {
+      var s = d.slides[i]; if (!s || !act || typeof act !== "object") return null; var k = -1; s.elements.forEach(function (e, x) { if (e.id === id && isChart(e)) k = x; });
+      if (k < 0) return null; var n = copy(d), e = n.slides[i].elements[k], np = e.cats.length;
+      if (act.op === "title") { if (typeof act.text !== "string") return null; e.title = act.text; }
+      else if (act.op === "kind") { if (CKINDS.indexOf(act.kind) < 0) return null; e.kind = act.kind; }
+      else if (act.op === "cat") { if (!Number.isInteger(act.at) || act.at < 0 || act.at >= np || typeof act.text !== "string") return null; e.cats[act.at] = act.text; }
+      else if (act.op === "val") { if (!Number.isInteger(act.at) || act.at < 0 || act.at >= np || typeof act.num !== "number" || !isFinite(act.num) || Math.abs(act.num) > MAX_VAL) return null; e.vals[act.at] = act.num; }
+      else if (act.op === "addPoint") { if (np >= MAX_PTS) return null; e.cats.push(String.fromCharCode(65 + np)); e.vals.push(0); }
+      else if (act.op === "delPoint") { if (np <= 1) return null; e.cats.pop(); e.vals.pop(); }
       else return null;
       var f = fixEl(e); if (!f) return null; n.slides[i].elements[k] = f; return normVersion(n);
     },
@@ -337,7 +369,7 @@
     var any = n.slides.some(function (s) { return s.hideMaster === true; }), trans = n.slides.some(function (s) { return s.transition === "fade"; }), anim = n.slides.some(function (s) { return s.anim && s.anim.length; }), after = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return x.after === true; }); });
     if (n.master && !n.master.elements.length) delete n.master;
     var sty = n.slides.some(function (s) { return s.elements.some(styled); }) || (n.master && n.master.elements.some(styled));
-    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); var tbl = n.slides.some(function (s) { return s.elements.some(isTbl); }); n.v = tbl ? 13 : und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
+    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); var tbl = n.slides.some(function (s) { return s.elements.some(isTbl); }); var cht = n.slides.some(function (s) { return s.elements.some(isChart); }); n.v = cht ? 14 : tbl ? 13 : und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
   }
   function viaMaster(d, fn, adding) {
     var els = d.master ? d.master.elements : [];
@@ -412,7 +444,7 @@
   function describe(deck, i) { return describeEls(deck.slides[i].elements); }
   function describeEls(els) {
     return els.map(function (e, k) {
-      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : e.type === "table" ? "Table, " + e.cells.length + " by " + e.cells[0].length : "Ellipse";
+      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : e.type === "table" ? "Table, " + e.cells.length + " by " + e.cells[0].length : e.type === "chart" ? (e.kind === "line" ? "Line" : "Bar") + " chart, " + e.cats.length + (e.cats.length === 1 ? " value" : " values") + (e.title ? ": " + cut(e.title, 40) : "") : "Ellipse";
       return (k + 1) + ". " + kind + (e.text ? ": " + cut(e.text, 40) : "");
     });
   }
@@ -468,14 +500,14 @@
     h.redo = function () { if (h.blocked) { h.note = BLOCK; return false; } if (!h.future.length) return false; h.past.push(copy(h.deck)); h.deck = h.future.pop(); h.persist("Redone."); return true; };
   }
   // Slide show keys: returns the new slide index, or null when the key does nothing here. Escape is handled by the dialog.
-  // Find and replace over the text of the slides' own items (not the master, not picture descriptions, not speaker notes; table cells are searched, and a result over MAX_CELL counts as tooLong). Plain text only: no wildcards, no
+  // Find and replace over the text of the slides' own items (not the master, not picture descriptions, not speaker notes; table cells and chart titles and labels are searched (chart numbers are not), and a result over the item's limit counts as tooLong). Plain text only: no wildcards, no
   // regex. Occurrences do not overlap, left to right. at = one slide index, or undefined for every slide. Nothing is cut: when any resulting text would pass
   // MAX_TEXT, nothing is replaced and tooLong lists the slide numbers.
   var FIND_MAX = 100;
   function pat(q, mc) { return typeof q === "string" && q.length && Array.from(q).length <= FIND_MAX ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), mc === true ? "gu" : "giu") : null; }
   function findText(d, q, mc, at) {
     var re = pat(q, mc), out = { total: 0, slides: [] }; if (!re) return out;
-    d.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; var c = 0; sl.elements.forEach(function (e) { if (e.type === "image") return; if (e.type === "table") { e.cells.forEach(function (rw) { rw.forEach(function (x) { var m = x.match(re); if (m) c += m.length; }); }); return; } var m = e.text.match(re); if (m) c += m.length; }); if (c) { out.total += c; out.slides.push({ at: i, n: c }); } });
+    d.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; var c = 0; sl.elements.forEach(function (e) { if (e.type === "image") return; if (e.type === "chart") { [e.title].concat(e.cats).forEach(function (x) { var m = x.match(re); if (m) c += m.length; }); return; } if (e.type === "table") { e.cells.forEach(function (rw) { rw.forEach(function (x) { var m = x.match(re); if (m) c += m.length; }); }); return; } var m = e.text.match(re); if (m) c += m.length; }); if (c) { out.total += c; out.slides.push({ at: i, n: c }); } });
     return out;
   }
   function replaceText(d, q, r, mc, at) {
@@ -483,6 +515,10 @@
     var n = copy(d);
     n.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; sl.elements.forEach(function (e) {
       if (e.type === "image") return;
+      if (e.type === "chart") { var over = false;
+        var fix = function (x, lim) { var m = x.match(re); if (!m) return x; var t = x.replace(re, function () { return r; }).replace(/\s+/g, " "); res.count += m.length; if (Array.from(t).length > lim) { over = true; return x; } return t; };
+        var nt = fix(e.title, MAX_CTITLE), nc = e.cats.map(function (x) { return fix(x, MAX_CAT); });
+        if (over) { if (res.tooLong.indexOf(i + 1) < 0) res.tooLong.push(i + 1); } else { e.title = nt; e.cats = nc; } return; }
       if (e.type === "table") { e.cells = e.cells.map(function (rw) { return rw.map(function (x) { var m = x.match(re); if (!m) return x; var t = x.replace(re, function () { return r; }).replace(/\s+/g, " "); res.count += m.length;
         if (Array.from(t).length > MAX_CELL) { if (res.tooLong.indexOf(i + 1) < 0) res.tooLong.push(i + 1); return x; } return t; }); }); return; }
       var m = e.text.match(re); if (!m) return;
@@ -567,6 +603,32 @@
     }
     return { rows: rows, cols: cols, cells: out, lh: lh, fs: fs, cutN: cutN, shrunk: fs < e.size };
   }
-  var api = { tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
+  // Chart geometry shared by the editor, the slide show and the PDF. Zero is always in the value range, so bars start at the zero line and a negative value goes down from it.
+  // All-zero data uses 0 to 1; constant data is a bar from zero to the value. Bars never get shorter than 1 unit when the value is not 0. Labels that do not fit their slot are
+  // shortened with "..." (stored text is whole). Layout holds the title, the value axis at the left (low, zero, high) and one label per point under the plot.
+  function fmtNum(v) { var s = String(parseFloat(Number(v).toPrecision(6))); return s === "-0" ? "0" : s; }
+  function fitText(t, size, width) {
+    var per = Math.max(1, Math.floor(width / (size * 0.55))), a = Array.from(t); if (a.length <= per) return { text: t, cut: false };
+    // A shortened text always ends with a dot or "...", so a cut is never silent, even in a very narrow slot.
+    return { text: per >= 4 ? a.slice(0, per - 3).join("") + "..." : a.slice(0, per - 1).join("") + ".", cut: true };
+  }
+  function chartLayout(e) {
+    var n = e.vals.length, lo = Math.min(0, Math.min.apply(null, e.vals)), hi = Math.max(0, Math.max.apply(null, e.vals)); if (lo === hi) { lo = 0; hi = 1; }
+    var fs = Math.max(4, Math.min(e.size, 40)), tickTxt = [fmtNum(lo), fmtNum(hi)], g;
+    function geo() { var th = e.title ? fs * 1.4 : 0, lm = Math.max.apply(null, tickTxt.map(function (t) { return t.length; })) * fs * 0.55 + 8, bh = fs * 1.4; g = { th: th, lm: lm, px: e.x + lm, py: e.y + th + fs / 2 + 4, pw: e.w - lm - 8, ph: e.h - th - bh - fs / 2 - 8 }; }
+    geo(); while (g.ph < 24 && fs > 4) { fs -= 1; geo(); }
+    var ph = Math.max(1, g.ph), pw = Math.max(1, g.pw), slot = pw / n, ypos = function (v) { return g.py + ph * (hi - v) / (hi - lo); }, y0 = ypos(0), cutN = 0;
+    var ttl = e.title ? fitText(e.title, fs * 1.2, e.w - 8) : null; if (ttl && ttl.cut) cutN++;
+    var out = { fs: fs, shrunk: fs < e.size, title: ttl ? { text: ttl.text, x: e.x + e.w / 2, y: e.y + 4 + fs * 1.2 } : null, plot: { x: g.px, y: g.py, w: pw, h: ph }, y0: y0, lo: lo, hi: hi, kind: e.kind, bars: [], pts: [], labels: [], ticks: [], cutN: 0 };
+    var seen = {}; [lo, 0, hi].forEach(function (v) { if (v < lo || v > hi || seen[v]) return; seen[v] = 1; out.ticks.push({ v: v, y: ypos(v), text: fmtNum(v) }); });
+    for (var i = 0; i < n; i++) {
+      var v = e.vals[i], cx = g.px + slot * (i + 0.5);
+      if (e.kind === "bar") { var bw = slot * 0.6, top = Math.min(ypos(v), y0), hh = Math.abs(ypos(v) - y0); if (v !== 0 && hh < 1) hh = 1; out.bars.push({ x: cx - bw / 2, y: v < 0 ? y0 : (v === 0 ? y0 : y0 - hh), w: bw, h: v === 0 ? 0 : hh, v: v }); }
+      else out.pts.push({ x: cx, y: ypos(v), v: v });
+      var lb = fitText(e.cats[i], fs, slot - 4); if (lb.cut) cutN++; out.labels.push({ text: lb.text, x: cx, y: g.py + ph + fs + 4, cut: lb.cut });
+    }
+    out.cutN = cutN; return out;
+  }
+  var api = { chartLayout: chartLayout, fmtNum: fmtNum, MAX_PTS: MAX_PTS, MAX_CAT: MAX_CAT, MAX_CTITLE: MAX_CTITLE, MAX_VAL: MAX_VAL, tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.SalowSlides = api;
 })(typeof self !== "undefined" ? self : this);
