@@ -47,6 +47,7 @@
     }
     if (e.type === "chart") {
       var cl = S.chartLayout(e), tc = S.onFill(S.bgOf(d, si)), P = cl.plot, bc = S.color(d, e);
+      g.setAttribute("role", "img"); g.setAttribute("aria-label", S.chartSummary(e)); g.appendChild(el("desc", {}, S.chartSummary(e)));
       function ctext(t, x, y, size, anchor) { g.appendChild(el("text", { x: x, y: y, "font-size": size, fill: tc, "font-family": "sans-serif", "text-anchor": anchor }, t)); }
       g.appendChild(el("line", { x1: P.x, y1: P.y, x2: P.x, y2: P.y + P.h, stroke: tc, "stroke-width": 1 }));
       g.appendChild(el("line", { x1: P.x, y1: cl.y0, x2: P.x + P.w, y2: cl.y0, stroke: tc, "stroke-width": 1 }));
@@ -55,7 +56,7 @@
       cl.labels.forEach(function (l) { ctext(l.text, l.x, l.y, cl.fs, "middle"); });
       if (e.kind === "bar") cl.bars.forEach(function (b) { if (b.h > 0) g.appendChild(el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: bc, stroke: tc, "stroke-width": 1 })); });
       else {
-        if (cl.pts.length > 1) g.appendChild(el("polyline", { points: cl.pts.map(function (q) { return q.x + "," + q.y; }).join(" "), fill: "none", stroke: bc, "stroke-width": 2 }));
+        if (cl.pts.length > 1) { var pts = cl.pts.map(function (q) { return q.x + "," + q.y; }).join(" "); g.appendChild(el("polyline", { points: pts, fill: "none", stroke: tc, "stroke-width": 4, "stroke-linejoin": "round" })); g.appendChild(el("polyline", { points: pts, fill: "none", stroke: bc, "stroke-width": 2, "stroke-linejoin": "round" })); }
         cl.pts.forEach(function (q) { g.appendChild(el("rect", { x: q.x - 3, y: q.y - 3, width: 6, height: 6, fill: bc, stroke: tc, "stroke-width": 1 })); });
       }
       return;
@@ -271,8 +272,8 @@
           inp.addEventListener("change", function () {
             var at = +this.dataset.k; delete this.dataset.dirty;
             if (this.dataset.f === "cat") { chAct({ op: "cat", at: at, text: this.value }, "Label " + (at + 1) + " set."); return; }
-            var t = this.value.trim(), num = t === "" ? NaN : Number(t);
-            if (!isFinite(num) || Math.abs(num) > S.MAX_VAL) { status.textContent = "Value " + (at + 1) + " must be a number up to " + S.MAX_VAL + " in size. Nothing changed."; chartDraw(sel()); return; }
+            var num = S.parseNum(this.value);
+            if (num === null) { status.textContent = "Value " + (at + 1) + " must be a plain number such as 12, -5.5 or 1e3, up to " + S.MAX_VAL + " in size (no hex, commas or spaces). Nothing changed."; chartDraw(sel()); return; }
             chAct({ op: "val", at: at, num: num }, "Value " + (at + 1) + " set.");
           });
           row.appendChild(inp); });
@@ -281,6 +282,7 @@
     [].forEach.call(host.querySelectorAll("input"), function (inp) { if (!inp.dataset.dirty) inp.value = inp.dataset.f === "cat" ? e.cats[+inp.dataset.k] : String(e.vals[+inp.dataset.k]); });
     if (document.activeElement !== $("sl-chart-title") || !$("sl-chart-title").dataset.dirty) $("sl-chart-title").value = e.title;
     $("sl-chart-kind").value = e.kind; $("sl-chart-addpt").disabled = n >= S.MAX_PTS; $("sl-chart-delpt").disabled = n <= 1;
+    var lst = $("sl-chart-list"); lst.textContent = ""; e.cats.forEach(function (c, i) { var li = document.createElement("li"); li.textContent = (c || "(no label)") + ": " + String(e.vals[i]); lst.appendChild(li); });
     var cl = S.chartLayout(e); $("sl-chart-note").textContent = cl.cutN ? cl.cutN + (cl.cutN === 1 ? " label is" : " labels are") + " shown shortened with ... because the text does not fit. The full text is kept. Make the chart wider or the font smaller." : (cl.shrunk ? "The font is drawn smaller than " + e.size + " so the chart fits." : "");
   }
   $("sl-chart-title").addEventListener("input", function () { this.dataset.dirty = "1"; });

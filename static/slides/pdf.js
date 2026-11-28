@@ -90,7 +90,8 @@
           lay.labels.forEach(function (l) { tx(l.text, l.x, l.y, fs, "mid"); });
           if (e.kind === "bar") lay.bars.forEach(function (b) { if (b.h > 0) pg.drawRectangle({ x: b.x, y: H - b.y - b.h, width: b.w, height: b.h, color: fcol, borderColor: tcol, borderWidth: 1 }); });
           else {
-            for (var k = 1; k < lay.pts.length; k++) pg.drawLine({ start: { x: lay.pts[k - 1].x, y: H - lay.pts[k - 1].y }, end: { x: lay.pts[k].x, y: H - lay.pts[k].y }, thickness: 2, color: fcol });
+            // The line is drawn twice, a wider one in the text colour under the item colour, so it stays visible on any slide background.
+            [[4, tcol], [2, fcol]].forEach(function (w) { for (var k = 1; k < lay.pts.length; k++) pg.drawLine({ start: { x: lay.pts[k - 1].x, y: H - lay.pts[k - 1].y }, end: { x: lay.pts[k].x, y: H - lay.pts[k].y }, thickness: w[0], color: w[1] }); });
             lay.pts.forEach(function (q) { pg.drawRectangle({ x: q.x - 3, y: H - q.y - 3, width: 6, height: 6, color: fcol, borderColor: tcol, borderWidth: 1 }); });
           }
         }

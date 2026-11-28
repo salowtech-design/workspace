@@ -36,10 +36,11 @@
 <div id="sl-tbl-cells"></div>
 <p class="cal-meta" id="sl-tbl-note" role="status"></p>
 <p class="slide-tools"><label><input type="checkbox" id="sl-tbl-hdr"> Header row</label> <button class="btn" type="button" id="sl-tbl-addrow">Add row</button> <button class="btn" type="button" id="sl-tbl-delrow">Remove last row</button> <button class="btn" type="button" id="sl-tbl-addcol">Add column</button> <button class="btn" type="button" id="sl-tbl-delcol">Remove last column</button></p></div>
-<div id="sl-chart" hidden><h3>Chart</h3><p class="cal-meta">The data is typed here and kept in this deck only. It is not linked to Sheets. Bar or line, 1 to 8 values, a label up to 30 characters and a number up to 1,000,000,000 in size (negative is fine; the zero line is always shown). Labels that do not fit are shown shortened with "..." (the full text stays). Value numbers show on the axis (lowest, zero, highest), not on each bar. Charts cannot go on the master.</p>
+<div id="sl-chart" hidden><h3>Chart</h3><p class="cal-meta">The data is typed here and kept in this deck only. It is not linked to Sheets. Bar or line, 1 to 8 values, a label up to 30 characters and a number up to 1,000,000,000 in size (negative is fine; the zero line is always shown). Labels that do not fit are shown shortened with "..." (the full text stays). The axis shows zero and, when there is room, the lowest and highest numbers, rounded to 6 digits. The exact values are in the list below. Numbers are plain decimal or scientific (12, -5.5, 1e3), not hex. Charts cannot go on the master.</p>
 <label>Kind <select id="sl-chart-kind"><option value="bar">Bar</option><option value="line">Line</option></select></label> <label>Title <input type="text" id="sl-chart-title" maxlength="60"></label>
 <div id="sl-chart-pts"></div>
 <p class="cal-meta" id="sl-chart-note" role="status"></p>
+<h4>Exact values</h4><ul id="sl-chart-list" class="slide-items"></ul>
 <p class="slide-tools"><button class="btn" type="button" id="sl-chart-addpt">Add value</button> <button class="btn" type="button" id="sl-chart-delpt">Remove last value</button></p></div>
 <label class="slide-notes-label"><span id="sl-notes-label">Speaker notes for this slide</span> <textarea id="sl-notes" rows="3" maxlength="2000"></textarea></label>
 <h3>Items on this slide</h3><ul id="sl-items" class="slide-items"></ul><p class="cal-meta" id="sl-items-empty">No items yet.</p>

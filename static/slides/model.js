@@ -607,6 +607,14 @@
   // All-zero data uses 0 to 1; constant data is a bar from zero to the value. Bars never get shorter than 1 unit when the value is not 0. Labels that do not fit their slot are
   // shortened with "..." (stored text is whole). Layout holds the title, the value axis at the left (low, zero, high) and one label per point under the plot.
   function fmtNum(v) { var s = String(parseFloat(Number(v).toPrecision(6))); return s === "-0" ? "0" : s; }
+  // The number syntax of the chart editor: plain decimal or scientific (3, -5.5, .5, 1e3, 2.5E-2, +4). Anything else (hexadecimal, Infinity, thousands commas, spaces inside, empty) is null,
+  // never converted. A number past MAX_VAL in size is also null.
+  function parseNum(t) {
+    if (typeof t !== "string") return null; var x = t.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(x)) return null;
+    var v = Number(x); return isFinite(v) && Math.abs(v) <= MAX_VAL ? (v === 0 ? 0 : v) : null;
+  }
+  // Exact text of a chart for screen readers and for the list beside it: every label with its stored number in full (not the axis rounding).
+  function chartSummary(e) { return (e.kind === "line" ? "Line" : "Bar") + " chart" + (e.title ? " " + e.title : "") + ". " + e.cats.map(function (c, i) { return (c || "(no label)") + ": " + String(e.vals[i]); }).join("; ") + "."; }
   function fitText(t, size, width) {
     var per = Math.max(1, Math.floor(width / (size * 0.55))), a = Array.from(t); if (a.length <= per) return { text: t, cut: false };
     // A shortened text always ends with a dot or "...", so a cut is never silent, even in a very narrow slot.
@@ -620,15 +628,19 @@
     var ph = Math.max(1, g.ph), pw = Math.max(1, g.pw), slot = pw / n, ypos = function (v) { return g.py + ph * (hi - v) / (hi - lo); }, y0 = ypos(0), cutN = 0;
     var ttl = e.title ? fitText(e.title, fs * 1.2, e.w - 8) : null; if (ttl && ttl.cut) cutN++;
     var out = { fs: fs, shrunk: fs < e.size, title: ttl ? { text: ttl.text, x: e.x + e.w / 2, y: e.y + 4 + fs * 1.2 } : null, plot: { x: g.px, y: g.py, w: pw, h: ph }, y0: y0, lo: lo, hi: hi, kind: e.kind, bars: [], pts: [], labels: [], ticks: [], cutN: 0 };
-    var seen = {}; [lo, 0, hi].forEach(function (v) { if (v < lo || v > hi || seen[v]) return; seen[v] = 1; out.ticks.push({ v: v, y: ypos(v), text: fmtNum(v) }); });
+    // Zero is always labelled. The lowest and highest numbers are labelled unless their text would sit on top of the zero label (less than one text height away).
+    out.ticks.push({ v: 0, y: y0, text: "0" }); [lo, hi].forEach(function (v) { if (v === 0 || Math.abs(ypos(v) - y0) < fs * 1.1) return; out.ticks.push({ v: v, y: ypos(v), text: fmtNum(v) }); });
     for (var i = 0; i < n; i++) {
       var v = e.vals[i], cx = g.px + slot * (i + 0.5);
-      if (e.kind === "bar") { var bw = slot * 0.6, top = Math.min(ypos(v), y0), hh = Math.abs(ypos(v) - y0); if (v !== 0 && hh < 1) hh = 1; out.bars.push({ x: cx - bw / 2, y: v < 0 ? y0 : (v === 0 ? y0 : y0 - hh), w: bw, h: v === 0 ? 0 : hh, v: v }); }
+      if (e.kind === "bar") { var bw = slot * 0.6, yv = ypos(v);
+        // Bars are scaled exactly: from the zero line to the value, up for a positive value and down for a negative one. A value too small to show a pixel is not enlarged
+        // (the exact numbers are in the text list beside the chart).
+        out.bars.push({ x: cx - bw / 2, y: Math.min(yv, y0), w: bw, h: Math.abs(yv - y0), v: v }); }
       else out.pts.push({ x: cx, y: ypos(v), v: v });
       var lb = fitText(e.cats[i], fs, slot - 4); if (lb.cut) cutN++; out.labels.push({ text: lb.text, x: cx, y: g.py + ph + fs + 4, cut: lb.cut });
     }
     out.cutN = cutN; return out;
   }
-  var api = { chartLayout: chartLayout, fmtNum: fmtNum, MAX_PTS: MAX_PTS, MAX_CAT: MAX_CAT, MAX_CTITLE: MAX_CTITLE, MAX_VAL: MAX_VAL, tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
+  var api = { parseNum: parseNum, chartSummary: chartSummary, chartLayout: chartLayout, fmtNum: fmtNum, MAX_PTS: MAX_PTS, MAX_CAT: MAX_CAT, MAX_CTITLE: MAX_CTITLE, MAX_VAL: MAX_VAL, tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.SalowSlides = api;
 })(typeof self !== "undefined" ? self : this);

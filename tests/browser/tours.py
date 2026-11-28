@@ -9239,13 +9239,28 @@ def register_slides_chart(g):
             t.step("Type a title, labels and signed numbers: stored exactly (12, -5.5, 0, 3.25), stage shows the title, the axis numbers 12, 0 and -5.5, and a shortened label", typedata,
                    expect=lambda: ch()[0]["vals"] == [12, -5.5, 0, 3.25] and ch()[0]["title"] == "Mixed sign figures" and ch()[0]["cats"][2] == "March sales long label" and all(x in svgtext() for x in ["Mixed sign figures", "-5.5", "12", "Jan"]) and "March sales long label" not in svgtext(), wait=1500)
             t.step("A number that is not a number is refused: the store is unchanged, the box shows the old number again, and the page says so", lambda: (box("val", 1).fill("abc"), box("val", 1).press("Tab"), pg.wait_for_timeout(300)),
-                   expect=lambda: ch()[0]["vals"][1] == -5.5 and box("val", 1).input_value() == "-5.5" and "must be a number" in pg.inner_text("#sl-status"), wait=1200)
+                   expect=lambda: ch()[0]["vals"][1] == -5.5 and box("val", 1).input_value() == "-5.5" and "must be a plain number" in pg.inner_text("#sl-status"), wait=1200)
+            t.step("Hexadecimal is refused, not converted: typing 0x10 leaves the store at -5.5 and the box shows -5.5 again", lambda: (box("val", 1).fill("0x10"), box("val", 1).press("Tab"), pg.wait_for_timeout(300)),
+                   expect=lambda: ch()[0]["vals"][1] == -5.5 and box("val", 1).input_value() == "-5.5" and "no hex" in pg.inner_text("#sl-status"), wait=1200)
+            t.step("Scientific syntax is accepted: 1.5e1 is stored as 15, then 12 is typed back; the exact list shows the stored number", lambda: (box("val", 0).fill("1.5e1"), box("val", 0).press("Tab"), pg.wait_for_timeout(250)),
+                   expect=lambda: ch()[0]["vals"][0] == 15 and "Jan: 15" in pg.inner_text("#sl-chart-list"), wait=1200)
+            t.step("Type 12 back", lambda: (box("val", 0).fill("12"), box("val", 0).press("Tab"), pg.wait_for_timeout(250)), expect=lambda: ch()[0]["vals"][0] == 12, wait=1200)
             t.step("A number past 1,000,000,000 is refused the same way", lambda: (box("val", 0).fill("2000000000"), box("val", 0).press("Tab"), pg.wait_for_timeout(300)),
                    expect=lambda: ch()[0]["vals"][0] == 12 and box("val", 0).input_value() == "12", wait=1200)
+            t.step("The chart on the stage carries the exact values for screen readers, and the panel lists them in full", lambda: pg.wait_for_timeout(100),
+                   expect=lambda: "Jan: 12; Feb: -5.5; March sales long label: 0; Apr: 3.25" in (pg.evaluate("() => { const g = document.querySelector('#sl-canvas-wrap svg g[role=img]'); return g ? g.getAttribute('aria-label') : ''; }") or "") and "Feb: -5.5" in pg.inner_text("#sl-chart-list") and "March sales long label: 0" in pg.inner_text("#sl-chart-list"), wait=1200)
             t.step("Kind to line: stored, and the stage draws a polyline and no bars", lambda: (pg.select_option("#sl-chart-kind", "line"), pg.wait_for_timeout(300)),
-                   expect=lambda: ch()[0]["kind"] == "line" and pg.locator("#sl-canvas-wrap svg polyline").count() == 1, wait=1200)
+                   expect=lambda: ch()[0]["kind"] == "line" and pg.locator("#sl-canvas-wrap svg polyline").count() == 2, wait=1200)
             t.step("Night background on the light theme: the chart text and axes use the light colour, full 390 px page frame saved", lambda: (pg.select_option("#sl-bg", label="Night"), pg.wait_for_timeout(400), snapfull("slides_chart_night390")),
                    expect=lambda: pg.evaluate("() => { const t = document.querySelector('#sl-canvas-wrap svg text'); return !!t && t.getAttribute('fill') === '#ffffff'; }"), wait=1200)
+            def present():
+                pg.click("#sl-present"); pg.wait_for_timeout(500)
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.locator("#sl-show").screenshot(path=os.path.join(out, "slides_chart_present.png"))
+            t.step("Present mode on the Night slide: the dialog opens, the chart is drawn there (polyline, axis numbers -5.5 and 12, title), the background is dark and every chart text is the light colour", present,
+                   expect=lambda: pg.locator("#sl-show").evaluate("e=>e.open") and pg.locator("#sl-show-canvas svg polyline").count() == 2 and pg.locator("#sl-show-canvas svg rect").first.get_attribute("fill") == "#1f2430" and all(x in pg.inner_text("#sl-show-canvas") for x in ["Mixed sign figures", "-5.5", "12"]) and pg.evaluate("() => { const ts = [...document.querySelectorAll('#sl-show-canvas svg text')]; return ts.length > 4 && ts.every((t) => t.getAttribute('fill') === '#ffffff'); }") and pg.locator("#sl-show-canvas svg polyline").first.get_attribute("stroke") == "#ffffff", wait=1800)
+            t.step("Leave Present with Escape", lambda: (pg.keyboard.press("Escape"), pg.wait_for_timeout(300)), expect=lambda: not pg.locator("#sl-show").evaluate("e=>e.open"), wait=1200)
             def stale():
                 box("val", 2).fill("9"); box("val", 2).press("Enter"); pg.wait_for_timeout(300)
                 pg.evaluate("() => document.getElementById('sl-undo').click()"); pg.wait_for_timeout(300)
