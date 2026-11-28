@@ -18,13 +18,21 @@ def _like(field, query):
     return Upper(field), query.upper()
 
 
+def _note_hint(title, text_fields, needle, label):
+    """A hit that matched only in the notes, location or description would show a title without the searched
+    word. Say where it matched. The title is untouched when the title itself matches."""
+    if needle in (title or "").upper():
+        return title
+    return f"{title} (matched in {label})"
+
+
 def search_tasks(user, query, limit):
     from apps.tasks.models import ProjectTask, Task
 
     needle = query.upper()
     mine = (
-        Task.objects.annotate(_t=Upper("title"))
-        .filter(_t__contains=needle, deleted_at__isnull=True, task_list__deleted_at__isnull=True)
+        Task.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
+        .filter(Q(_t__contains=needle) | Q(_nt__contains=needle), deleted_at__isnull=True, task_list__deleted_at__isnull=True)
         .filter(Q(task_list__owner=user) | Q(assignee=user))
         .select_related("task_list")
         .annotate(_rk=relevance("_t", needle))
@@ -33,12 +41,12 @@ def search_tasks(user, query, limit):
     found = []
     for t in mine:
         if t.task_list.owner_id == user.pk:
-            found.append(("task", t, t.title, f"/tasks/list/{t.task_list.public_id}/"))
+            found.append(("task", t, _note_hint(t.title, None, needle, "notes"), f"/tasks/list/{t.task_list.public_id}/"))
         else:
-            found.append(("task", t, t.title, "/tasks/assigned/"))
+            found.append(("task", t, _note_hint(t.title, None, needle, "notes"), "/tasks/assigned/"))
     proj = (
-        ProjectTask.objects.annotate(_t=Upper("title"))
-        .filter(_t__contains=needle, deleted_at__isnull=True, project__deleted_at__isnull=True)
+        ProjectTask.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
+        .filter(Q(_t__contains=needle) | Q(_nt__contains=needle), deleted_at__isnull=True, project__deleted_at__isnull=True)
         .filter(
             project__members__person=user,
             project__members__removed_at__isnull=True,
@@ -49,7 +57,7 @@ def search_tasks(user, query, limit):
         .order_by("_rk", "-id")[:limit]
     )
     for t in proj:
-        found.append(("project_task", t, t.title, f"/tasks/projects/{t.project.public_id}/"))
+        found.append(("project_task", t, _note_hint(t.title, None, needle, "notes"), f"/tasks/projects/{t.project.public_id}/"))
     from apps.tasks.models import Project
 
     named = (
@@ -62,7 +70,7 @@ def search_tasks(user, query, limit):
     )
     for p in named:
         found.append(("project", p, p.name, f"/tasks/projects/{p.public_id}/"))
-    found.sort(key=lambda h: rank_text(h[2], query))  # stable: equal rank keeps the order above
+    found.sort(key=lambda h: rank_text(h[2], query) if query.upper() in h[2].upper().split(" (MATCHED IN ")[0] else 4)  # stable: equal rank keeps the order above
     yield from found
 
 
@@ -70,14 +78,19 @@ def search_events(user, query, limit):
     from apps.events.models import Event, Guest
 
     rows = (
-        Event.objects.annotate(_t=Upper("title"))
-        .filter(_t__contains=query.upper(), status=Event.CONFIRMED)
+        Event.objects.annotate(_t=Upper("title"), _lc=Upper("location"), _ds=Upper("description"))
+        .filter(Q(_t__contains=query.upper()) | Q(_lc__contains=query.upper()) | Q(_ds__contains=query.upper()), status=Event.CONFIRMED)
         .filter(Q(organizer=user) | Q(pk__in=Guest.objects.filter(person=user).values("event_id")))
         .annotate(_rk=relevance("_t", query.upper()))
         .order_by("_rk", "-start_utc")[:limit]
     )
+    needle = query.upper()
     for e in rows:
-        yield ("event", e, e.title, f"/calendar/event/{e.public_id}/")
+        if needle in e.title.upper():
+            shown = e.title
+        else:
+            shown = f"{e.title} (matched in {'location' if needle in (e.location or '').upper() else 'description'})"
+        yield ("event", e, shown, f"/calendar/event/{e.public_id}/")
 
 
 def search_people(user, query, limit):
