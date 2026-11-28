@@ -15,7 +15,7 @@
 <h3>Guests</h3>
 {% for g in guests %}<div class="cal-row"><span class="cal-title">{{ g.person.employee_id }}</span><span class="cal-meta">{{ g.response_label }}</span>{% if is_organizer and e.status != 'cancelled' %}<form method="post" action="{% url 'events:remove_guest' e.public_id %}">{% csrf_token %}<input type="hidden" name="person" value="{{ g.person_id }}"><button class="btn btn-outline btn-small" type="submit" aria-label="Remove guest {{ g.person.employee_id }}">Remove</button></form>{% endif %}</div>{% empty %}<p class="cal-meta">No guests.</p>{% endfor %}
 {% if is_organizer and e.status != 'cancelled' %}<form method="post" action="{% url 'events:add_guests' e.public_id %}" class="cal-actions">{% csrf_token %}<label class="cal-meta" for="add-guests">Add guests by employee ID, comma separated</label><input id="add-guests" name="guests" maxlength="600" required><button class="btn btn-outline btn-small" type="submit">Add guests</button></form>
-<p class="cal-meta">A guest you add gets one in-app notice, as when you create an event. Nothing is emailed or pushed. A guest you remove is not notified: the event just leaves their calendar and their answer is dropped.</p>{% endif %}
+<p class="cal-meta">A guest you add gets one in-app notice written, as when you create an event; a notice that fails is skipped. Nothing is emailed or pushed. A guest you remove is not notified: the event just leaves their calendar and their answer is dropped.</p>{% endif %}
 {% if e.status != 'cancelled' %}
 {% if mine %}<div class="cal-actions">
 <form method="post" action="{% url 'events:respond' e.public_id %}">{% csrf_token %}<input type="hidden" name="response" value="accepted"><button class="btn btn-small" type="submit">Accept</button></form>

@@ -524,8 +524,12 @@ def add_guests_view(request, event_id):
     if _limited(request):
         return redirect("events:detail", event_id=event_id)
     try:
-        n = es.add_guests(request.user, event_id, _ids_to_pks(request.POST.get("guests")))
-        messages.success(request, f"{n} guest{'s' if n != 1 else ''} added. Each got one in-app notice. Nobody is emailed or pushed.")
+        n, noticed = es.add_guests(request.user, event_id, _ids_to_pks(request.POST.get("guests")))
+        word = f"{n} guest{'s' if n != 1 else ''} added."
+        if noticed == n:
+            messages.success(request, f"{word} An in-app notice was written for each. Nobody is emailed or pushed.")
+        else:
+            messages.warning(request, f"{word} An in-app notice was written for {noticed} of them; the rest could not be notified. Nobody is emailed or pushed.")
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
     return redirect("events:detail", event_id=event_id)

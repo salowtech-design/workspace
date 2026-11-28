@@ -35,7 +35,7 @@ def test_organizer_adds_guests_each_new_guest_gets_one_notice_and_sees_the_event
     ev = _ev(org, [g1])
     assert _c(g2).get(reverse("events:detail", args=[ev.public_id])).status_code == 404
     r = _c(org).post(reverse("events:add_guests", args=[ev.public_id]), {"guests": "ga-2, GA-1, GA-O"}, follow=True)
-    assert b"1 guest added." in r.content  # g1 already a guest, the organizer is skipped
+    assert b"1 guest added." in r.content and b"written for each" in r.content  # g1 already a guest, the organizer is skipped
     assert sorted(Guest.objects.filter(event=ev).values_list("person__employee_id", flat=True)) == ["GA-1", "GA-2"]
     notes = Notification.objects.filter(user=g2)
     assert notes.count() == 1 and "Budget review" not in notes[0].title and Notification.objects.filter(user=g1).count() == 1  # g1 only got the create notice
@@ -106,3 +106,85 @@ def test_detail_page_shows_the_controls_to_the_organizer_only_with_the_consequen
     assert "Add guests" not in gp and "Remove guest" not in gp
     es.cancel_event(org, ev.public_id)
     assert "Add guests" not in _c(org).get(reverse("events:detail", args=[ev.public_id])).content.decode()
+
+
+def _plain_guest_ids(ev):
+    return set(Guest.objects.filter(event=ev).values_list("person_id", flat=True))  # the control: a snapshot read
+
+
+@pytest.mark.django_db
+def test_database_failure_in_a_notice_rolls_everything_back_and_says_so(monkeypatch):
+    from django.db import DatabaseError
+
+    org, g1 = _u("GF-O"), _u("GF-1")
+    ev = _ev(org)
+
+    def boom(*a, **k):
+        raise DatabaseError("simulated")
+
+    monkeypatch.setattr(es, "notify", boom)
+    r = _c(org).post(reverse("events:add_guests", args=[ev.public_id]), {"guests": "GF-1"}, follow=True)
+    assert r.status_code == 200 and b"Nothing was changed. Try again in a moment." in r.content
+    assert not Guest.objects.filter(event=ev).exists() and not AuditLog.objects.filter(action="events.guests_added").exists()
+
+
+@pytest.mark.django_db
+def test_other_notice_failure_is_counted_not_claimed(monkeypatch):
+    org, g1, g2 = _u("GN-O"), _u("GN-1"), _u("GN-2")
+    ev = _ev(org)
+    real = es.notify
+
+    def flaky(user, *a, **k):
+        if user.pk == g1.pk:
+            raise RuntimeError("simulated")
+        return real(user, *a, **k)
+
+    monkeypatch.setattr(es, "notify", flaky)
+    r = _c(org).post(reverse("events:add_guests", args=[ev.public_id]), {"guests": "GN-1, GN-2"}, follow=True)
+    assert b"2 guests added." in r.content and b"written for 1 of them" in r.content and b"written for each" not in r.content
+    assert Guest.objects.filter(event=ev).count() == 2 and Notification.objects.filter(user=g2).count() == 1 and Notification.objects.filter(user=g1).count() == 0
+
+
+@pytest.mark.django_db
+def test_duplicate_row_from_a_stale_read_is_a_message_not_a_500(monkeypatch):
+    org, g1 = _u("GU-O"), _u("GU-1")
+    ev = _ev(org, [g1])
+    monkeypatch.setattr(es, "_current_guest_ids", lambda e: set())  # pretend the read missed the existing row
+    r = _c(org).post(reverse("events:add_guests", args=[ev.public_id]), {"guests": "GU-1"}, follow=True)
+    assert r.status_code == 200 and b"Someone just added some of those people" in r.content
+    assert Guest.objects.filter(event=ev).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("locked", [True, False])
+def test_race_two_adds_at_the_cap_only_one_fits(monkeypatch, locked):
+    import threading
+
+    from django.db import connection
+
+    from tests.unit.test_drive_services import _threads
+    from tests.unit.test_events import _plain_lock
+
+    if connection.vendor == "sqlite":
+        pytest.skip("row locks are only meaningful on the TiDB/MySQL backend")
+    if not locked:  # the control removes the event lock and the locking guest read together
+        monkeypatch.setattr(es, "_lock_event", _plain_lock)
+        monkeypatch.setattr(es, "_current_guest_ids", _plain_guest_ids)
+    org = _u(f"GC-O{locked}")
+    ev = _ev(org, [_u(f"GC-{i}{locked}") for i in range(es.MAX_GUESTS - 1)])
+    a, b = _u(f"GC-A{locked}"), _u(f"GC-B{locked}")
+    barrier = threading.Barrier(2)
+
+    def pause():
+        try:
+            barrier.wait(timeout=1.5 if locked else 10)  # both passed the cap check
+        except threading.BrokenBarrierError:
+            pass  # locked: the other side is held at the row lock
+
+    monkeypatch.setattr(es, "_pause", pause)
+    out = _threads([lambda: es.add_guests(org, ev.public_id, [a.pk]), lambda: es.add_guests(org, ev.public_id, [b.pk])])
+    n = Guest.objects.filter(event=ev).count()
+    if locked:
+        assert sorted(out) == ["ok", "refused:ValidationError"] and n == es.MAX_GUESTS, (out, n)
+    else:
+        assert n == es.MAX_GUESTS + 1, (out, n)  # the control: both got in, past the cap

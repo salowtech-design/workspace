@@ -117,11 +117,12 @@ def _description(value):
     return value
 
 
-def _live_people(ids, exclude=None):
+def _live_people(ids, exclude=None, lock=False):
     User = get_user_model()
     ids = {int(i) for i in ids}
     ids.discard(exclude)
-    found = list(User.objects.filter(pk__in=ids, is_active=True, status="active"))
+    qs = User.objects.select_for_update() if lock else User.objects
+    found = list(qs.filter(pk__in=ids, is_active=True, status="active"))
     if len(found) != len(ids):
         raise ValidationError(GUEST_ERROR)
     return found
@@ -334,29 +335,52 @@ def cancel_event(actor, public_id):
     return ev
 
 
+def _current_guest_ids(ev):
+    """The guest rows as they are now (locking read), not the transaction's older snapshot. Tests swap this for a plain read as the control."""
+    return set(Guest.objects.select_for_update().filter(event=ev).values_list("person_id", flat=True))
+
+
+_RETRY = "Nothing was changed. Try again in a moment."
+
+
 def add_guests(actor, public_id, guest_ids):
-    """Organiser only. Adds live people who are not already guests (the organiser is skipped). Each new guest gets the same single in-app
-    notice a guest gets at creation, with the organiser's name only; nothing is emailed. Returns how many were added."""
+    """Organiser only. Adds live people who are not already guests (the organiser is skipped). Tries to give each new guest the same single
+    in-app notice a guest gets at creation, with the organiser's name only; nothing is emailed. Returns (added, noticed): how many were
+    added and for how many the notice was written (a notice that fails is skipped, so receipt is not guaranteed). A database failure
+    rolls everything back and is reported as "nothing changed" rather than an error page."""
     guest_ids = list(dict.fromkeys(guest_ids))
     if not guest_ids:
         raise ValidationError("Enter the employee ID of at least one person.")
     if len(guest_ids) > MAX_GUESTS:
         raise ValidationError(f"At most {MAX_GUESTS} guests.")
+    try:
+        return _add_guests(actor, public_id, guest_ids)
+    except DatabaseError:  # includes IntegrityError not absorbed below; the transaction is already rolled back
+        logger.warning("add guests: database failure, nothing changed", exc_info=True)
+        raise ValidationError(_RETRY) from None
+
+
+def _add_guests(actor, public_id, guest_ids):
+    noticed = 0
     with transaction.atomic():
         ev, me = _locked(public_id, actor)
         if ev.organizer_id != me.pk:
             raise Http404
         if ev.status == Event.CANCELLED:
             raise ValidationError("A cancelled event cannot be changed.")
-        people = _live_people(guest_ids, exclude=me.pk)
-        have = set(Guest.objects.filter(event=ev).values_list("person_id", flat=True))
+        people = _live_people(guest_ids, exclude=me.pk, lock=True)
+        have = _current_guest_ids(ev)
         new = [g for g in people if g.pk not in have]
         if not new:
             raise ValidationError("Those people are already guests.")
         if len(have) + len(new) > MAX_GUESTS:
             raise ValidationError(f"At most {MAX_GUESTS} guests.")
         _pause()
-        Guest.objects.bulk_create([Guest(event=ev, person=g) for g in new])
+        try:
+            with transaction.atomic():
+                Guest.objects.bulk_create([Guest(event=ev, person=g) for g in new])
+        except IntegrityError:
+            raise ValidationError("Someone just added some of those people. Reload the event and try again.") from None
         audit(me, "events.guests_added", "event", ev.pk, guests=len(new))
         for g in new:
             try:
@@ -365,28 +389,33 @@ def add_guests(actor, public_id, guest_ids):
                         g, "events.invited", f"{me.full_name or me.employee_id} invited you to an event",
                         reverse("events:detail", args=[ev.public_id]), check=("event", ev),
                     )  # fmt: skip
+                noticed += 1
             except DatabaseError:
                 raise
             except Exception:  # noqa: BLE001
                 logger.exception("event invitation notification skipped")
-    return len(new)
+    return len(new), noticed
 
 
 def remove_guest(actor, public_id, person_id):
     """Organiser only. The guest row goes, so the event leaves that person's calendar and a direct link answers 404 for them. Their earlier
     answer is not kept. Nobody is notified (changes and cancellations notify nobody either)."""
-    with transaction.atomic():
-        ev, me = _locked(public_id, actor)
-        if ev.organizer_id != me.pk:
-            raise Http404
-        if ev.status == Event.CANCELLED:
-            raise ValidationError("A cancelled event cannot be changed.")
-        g = Guest.objects.select_for_update().filter(event=ev, person_id=person_id).first()
-        if g is None:
-            raise ValidationError("That person is not a guest.")
-        _pause()
-        g.delete()
-        audit(me, "events.guest_removed", "event", ev.pk, person=person_id)
+    try:
+        with transaction.atomic():
+            ev, me = _locked(public_id, actor)
+            if ev.organizer_id != me.pk:
+                raise Http404
+            if ev.status == Event.CANCELLED:
+                raise ValidationError("A cancelled event cannot be changed.")
+            g = Guest.objects.select_for_update().filter(event=ev, person_id=person_id).first()
+            if g is None:
+                raise ValidationError("That person is not a guest.")
+            _pause()
+            g.delete()
+            audit(me, "events.guest_removed", "event", ev.pk, person=person_id)
+    except DatabaseError:
+        logger.warning("remove guest: database failure, nothing changed", exc_info=True)
+        raise ValidationError(_RETRY) from None
 
 
 def respond(actor, public_id, response):
