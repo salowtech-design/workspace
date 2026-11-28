@@ -276,3 +276,82 @@ def test_forced_race_column_delete_control_without_lock_goes_wrong(monkeypatch, 
     # observed: add and move hit the database foreign key (an unhandled error, a 500 in the app); restore returns ok/ok with the
     # column already gone. Either way it is not the locked outcome (ok, then refused).
     assert not (out[0] == "ok" and out[1].startswith("refused")) and (out == ["ok", "ok"] or any(o.startswith("error:IntegrityError") for o in out)), out
+
+
+def _delete_first(monkeypatch, kind, locking_reads=True):
+    """B deletes column X first and holds the project lock; A has already started (its transaction snapshot predates B's commit) and
+    waits on the lock. A must then see X gone and answer the normal "Pick a column" refusal, not a database foreign key error.
+    Observed on TiDB 8.5.1: this order gave the normal refusal even with plain reads, so there is no failing control here; the locking
+    reads are a guard for engines whose plain read after a lock wait uses the older snapshot."""
+    import threading
+    import time
+
+    from tests.unit.test_drive_services import _threads
+
+    a = _u("DF-A")
+    p = pj.create_project(a, "P")
+    cols = list(p.columns.order_by("position", "id"))
+    x = cols[1]
+    seed = pj.add_task(a, p, cols[0].pk, "seed")
+    if kind == "restore":
+        t = pj.add_task(a, p, x.pk, "gone")
+        pj.delete_task(a, t)
+    a_started, me = threading.Event(), threading.local()
+    real_lock = pj._lock_project
+
+    def lock(q):
+        if me.name == "A":
+            a_started.set()
+        return real_lock(q)
+
+    def pause():
+        if me.name == "B":
+            assert a_started.wait(timeout=10)
+            time.sleep(1.0)  # A is now blocked on the project lock with its snapshot taken
+
+    monkeypatch.setattr(pj, "_lock_project", lock)
+    monkeypatch.setattr(pj, "_pause", pause)
+    if not locking_reads:
+        monkeypatch.setattr(pj, "_for_update", lambda qs: qs)
+    started_b = threading.Event()
+
+    def run_b():
+        me.name = "B"
+        started_b.set()
+        pj.delete_column(a, p, x.pk)
+
+    def run_a():
+        me.name = "A"
+        assert started_b.wait(timeout=10)
+        time.sleep(0.3)  # B takes the lock first
+        if kind == "add":
+            pj.add_task(a, p, x.pk, "new")
+        elif kind == "move":
+            pj.move_task(a, seed, x.pk, seed.version)
+        else:
+            pj.restore_task(a, t)
+
+    out = _threads([run_b, run_a])
+    return out, p, (t if kind == "restore" else None)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["add", "move"])
+def test_delete_column_first_then_writer_gets_the_normal_refusal(monkeypatch, kind):
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, p, _ = _delete_first(monkeypatch, kind)
+    assert out[0] == "ok" and out[1].startswith("refused"), out
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_column_first_then_restore_lands_in_the_column_the_task_was_moved_to(monkeypatch):
+    from apps.tasks.models import Column
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, p, t = _delete_first(monkeypatch, "restore")
+    assert out == ["ok", "ok"], out
+    t.refresh_from_db()
+    assert t.deleted_at is None and Column.objects.filter(pk=t.column_id, project=p).exists()

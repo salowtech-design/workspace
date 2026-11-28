@@ -205,7 +205,7 @@ def _pause():
 @transaction.atomic
 def add_task(user, project, column_id, title, notes="", due=None):
     p = _lock_as_lead(user, project)
-    col = Column.objects.filter(pk=column_id, project=p).first()
+    col = _for_update(Column.objects.filter(pk=column_id, project=p)).first()  # current read: a column deleted a moment ago is gone
     if col is None:
         raise ValidationError("Pick a column of this project.")
     title, notes = _clean_title(title), _clean_notes(notes)
@@ -227,7 +227,7 @@ def add_task(user, project, column_id, title, notes="", due=None):
 
 
 def _fresh_task(p, task):
-    t = ProjectTask.objects.filter(pk=task.pk, project=p, deleted_at__isnull=True).first()
+    t = _for_update(ProjectTask.objects.filter(pk=task.pk, project=p, deleted_at__isnull=True)).first()
     if t is None:
         raise Http404
     return t
@@ -252,7 +252,7 @@ def restore_task(user, task):
     with its notes, due date, assignee and milestone as they were; the version rises so a form opened before the delete is stale. A live task
     is refused, and a deleted project refuses everything (_lock_as_lead)."""
     p = _lock_as_lead(user, task.project)
-    t = ProjectTask.objects.filter(pk=task.pk, project=p).first()
+    t = _for_update(ProjectTask.objects.filter(pk=task.pk, project=p)).first()  # current read: column_id may have moved in a column delete
     if t is None:
         raise Http404
     if t.deleted_at is None:
@@ -269,7 +269,7 @@ def restore_task(user, task):
 def move_task(user, task, column_id, expected_version):
     p = _lock_as_lead(user, task.project)
     t = _fresh_task(p, task)
-    col = Column.objects.filter(pk=column_id, project=p).first()
+    col = _for_update(Column.objects.filter(pk=column_id, project=p)).first()  # current read, see add_task
     if col is None:
         raise ValidationError("Pick a column of this project.")
     if t.column_id == col.pk:
@@ -556,6 +556,7 @@ def delete_column(user, project, column_id):
         raise ValidationError("Move this column's tasks to another column first.")
     rest = [x for x in cols if x.pk != c.pk]
     target = next((x for x in rest if not _is_done(x.name)), rest[0])  # not Done, so a restored task does not count as finished
+    _pause()
     n = ProjectTask.objects.filter(column=c).update(column=target, version=F("version") + 1)
     Column.objects.filter(pk=c.pk).delete()
     _renumber(p, [x for x in cols if x.pk != c.pk])
