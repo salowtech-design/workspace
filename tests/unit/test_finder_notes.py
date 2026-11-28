@@ -152,3 +152,19 @@ def test_label_follows_the_database_match_not_python_case_rules():
             assert all("(matched in notes)" not in h[2] for h in search_tasks(u, q, 5)), q
     assert [h[2] for h in search_tasks(b, "plan", 5)] == ["Stra\u00dfe plan"]
     assert [h[2] for h in search_tasks(a, "plan", 5)] == ["Stra\u00dfe plan"]
+
+
+@pytest.mark.django_db
+def test_sharp_s_word_finds_itself_in_tasks_events_and_drive_names():
+    from apps.core.foundation.search import db_upper, rank_text
+    from apps.finder.searchers import search_events, search_tasks
+
+    a = _u("SN-P")
+    ts.create_task(a, ts.create_list(a, "Mine"), "Stra\u00dfe plan", notes="x")
+    D = dt.datetime
+    es.create_event(a, "Fu\u00dfball", D(2026, 12, 5, 10), D(2026, 12, 5, 11), "Asia/Kolkata")
+    assert db_upper("stra\u00dfe") == "STRA\u00dfE" and db_upper("abc") == "ABC"
+    for q in ("stra\u00dfe", "STRA\u00dfE", "Stra\u00dfe plan"):
+        assert [h[2] for h in search_tasks(a, q, 5)] == ["Stra\u00dfe plan"], q
+    assert [h[2] for h in search_events(a, "fu\u00dfball", 5)] == ["Fu\u00dfball"]
+    assert rank_text("Stra\u00dfe plan", "stra\u00dfe") == 1  # starts with the word

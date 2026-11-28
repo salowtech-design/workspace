@@ -9,13 +9,13 @@ from django.db.models.functions import Upper
 from apps.accounts.models import CustomUser
 from apps.accounts.permissions import has_permission
 from apps.core.foundation.permissions import register_policy
-from apps.core.foundation.search import rank_text, relevance
+from apps.core.foundation.search import db_upper, rank_text, relevance
 
 PERSON = "person"
 
 
 def _like(field, query):
-    return Upper(field), query.upper()
+    return Upper(field), db_upper(query)
 
 
 def _title_rank(name, needle):
@@ -42,7 +42,7 @@ def _shown(title, in_title, label):
 def search_tasks(user, query, limit):
     from apps.tasks.models import Project, ProjectMember, ProjectTask, Task
 
-    needle = query.upper()
+    needle = db_upper(query)
     # Notes are matched only for people who can read the notes on a page: the list owner (the list shows notes and the
     # edit page opens for the owner) and project leads (only leads reach the card edit form; the board shows titles only).
     # An assignee on someone else's list sees the title only, so a match on notes would reveal text they cannot read.
@@ -98,7 +98,7 @@ def search_tasks(user, query, limit):
 def search_events(user, query, limit):
     from apps.events.models import Event, Guest
 
-    needle = query.upper()
+    needle = db_upper(query)
     # Organizers and guests (the same people the event page opens for) can read location and description there.
     rows = (
         Event.objects.annotate(_t=Upper("title"), _lc=Upper("location"), _ds=Upper("description"))
@@ -117,7 +117,7 @@ def search_people(user, query, limit):
     anyone who can open the directory can find any active or onboarding person."""
     if not has_permission(user, "accounts.user.view"):
         return
-    needle = query.upper()
+    needle = db_upper(query)
     rows = (
         CustomUser.objects.annotate(_n=Upper("full_name"), _i=Upper("employee_id"))
         .filter(Q(_n__contains=needle) | Q(_i__contains=needle))
@@ -153,7 +153,7 @@ def search_posts(user, query, limit):
 
     from apps.posts.selectors import list_posts_for_user
 
-    needle = query.upper()
+    needle = db_upper(query)
     qs = (
         list_posts_for_user(user)
         .annotate(_t=Upper("title"))
@@ -201,7 +201,7 @@ def search_chat(user, query, limit):
 
     if _live(user.pk) is None:  # the chat page's own gate: active and not suspended/exited
         return
-    needle = query.upper()
+    needle = db_upper(query)
     mine = Member.objects.filter(person=user, left_at__isnull=True).values("space_id")
     rows = (
         Message.objects.annotate(_b=Upper("body"))

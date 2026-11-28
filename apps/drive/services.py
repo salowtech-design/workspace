@@ -855,9 +855,9 @@ def search_items(user, query, limit):
     from django.db.models import Q
     from django.db.models.functions import Upper
 
-    from apps.core.foundation.search import relevance
+    from apps.core.foundation.search import db_upper, relevance
 
-    needle = query.upper()  # icontains is case-sensitive on TiDB's binary collation
+    needle = db_upper(query)  # icontains is case-sensitive on TiDB's binary collation
 
     reach = _reachable_folder_ids(user)
     folders = (
