@@ -71,6 +71,7 @@ def project_view(request, project_id):
             "columns": [(c, by.get(c.pk, [])) for c in p.columns.all()],
             "is_lead": _is_lead(request.user, p),
             "members": pj.members_of(p),
+            "me_id": request.user.pk,
             "milestones": milestones,
             "filtered": filtered,
             "shown": shown,
@@ -354,3 +355,90 @@ def assign_project_task(request, task_id):
     _guarded(request, t.project, pj.assign_task, t, person, ver,
              ok="Assignee saved.")  # fmt: skip
     return redirect("tasks:project", project_id=t.project.public_id)
+
+
+MEMBER_LIMIT = 30  # member changes per person per minute
+
+
+def _member_person(raw):
+    from django.db.models.functions import Upper
+
+    from apps.accounts.models import CustomUser
+    from apps.core.foundation.search import db_upper
+
+    wanted = (raw or "").strip()[:64]
+    if not wanted:
+        return None
+    return (
+        CustomUser.objects.annotate(_eid=Upper("employee_id"))
+        .filter(_eid=db_upper(wanted), is_active=True, status="active")
+        .first()
+    )
+
+
+def _member_change(request, project_id, fn, ok):
+    p = pj.get_project(request.user, project_id)
+    if throttled(request.user, "tasks-members", MEMBER_LIMIT, 60):
+        messages.error(request, "Too many member changes. Try again in a minute.")
+        return p, False
+    try:
+        fn(p)
+        messages.success(request, ok)
+        return p, True
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    except PermissionDenied:
+        messages.error(request, "Only a project lead can change who is in the project.")
+    return p, False
+
+
+@login_required
+@require_POST
+def add_member(request, project_id):
+    person = _member_person(request.POST.get("employee_id"))
+    role = request.POST.get("role", "member")
+
+    def go(p):
+        pj.add_member(request.user, p, person, role)
+
+    p, _ = _member_change(request, project_id, go, "Member added.")
+    return redirect("tasks:project", project_id=p.public_id)
+
+
+@login_required
+@require_POST
+def remove_member(request, project_id):
+    from apps.accounts.models import CustomUser
+
+    raw = request.POST.get("person", "")
+    person = CustomUser.objects.filter(pk=int(raw)).first() if re.fullmatch(r"[0-9]{1,18}", raw) else None
+    if person is None:
+        raise Http404
+    result = []
+
+    def go(p):
+        result.append(pj.remove_member(request.user, p, person))
+
+    p = pj.get_project(request.user, project_id)
+    _, ok = _member_change(request, project_id, go, "Removed from the project.")
+    if ok and person.pk == request.user.pk:
+        messages.success(request, "You left the project.")
+        return redirect("tasks:projects")
+    return redirect("tasks:project", project_id=p.public_id)
+
+
+@login_required
+@require_POST
+def member_role(request, project_id):
+    from apps.accounts.models import CustomUser
+
+    raw = request.POST.get("person", "")
+    person = CustomUser.objects.filter(pk=int(raw)).first() if re.fullmatch(r"[0-9]{1,18}", raw) else None
+    if person is None:
+        raise Http404
+
+    def go(p):
+        pj.set_member_role(request.user, p, person, request.POST.get("role", ""))
+
+    p, _ = _member_change(request, project_id, go, "Role saved.")
+    return redirect("tasks:project", project_id=p.public_id)

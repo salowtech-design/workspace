@@ -40,7 +40,16 @@
   {% if is_lead %}<form method="post" action="{% url 'tasks:milestone_add' project.public_id %}" class="tasks-inline">{% csrf_token %}
     <input type="text" name="name" maxlength="120" placeholder="New milestone" required><input type="date" name="due"><button class="btn btn-outline btn-small" type="submit">Add milestone</button></form>{% endif %}
   <h3>Members</h3>
-  <p class="task-meta">Everyone listed here can see this project and its tasks. Adding people is not built yet.</p>
-  {% for m in members %}<div class="task-row"><span class="task-title">{{ m.person.full_name }}</span><span class="task-meta">{{ m.get_role_display }}</span></div>{% endfor %}
+  <p class="task-meta">Everyone listed here can see this project and its tasks. Only a lead adds or removes people; anyone can leave.</p>
+  {% for m in members %}<div class="task-row"><span class="task-title">{{ m.person.full_name }}{% if is_lead %} ({{ m.person.employee_id }}){% endif %}</span><span class="task-meta">{{ m.get_role_display }}</span>
+    {% if is_lead %}<form method="post" action="{% url 'tasks:member_role' project.public_id %}" class="tasks-inline">{% csrf_token %}<input type="hidden" name="person" value="{{ m.person_id }}">
+      <select name="role" aria-label="Role for {{ m.person.full_name }}"><option value="member"{% if m.role == "member" %} selected{% endif %}>Member</option><option value="lead"{% if m.role == "lead" %} selected{% endif %}>Lead</option></select>
+      <button class="btn btn-outline btn-small" type="submit">Set role</button></form>{% endif %}
+    {% if is_lead or m.person_id == me_id %}<form method="post" action="{% url 'tasks:member_remove' project.public_id %}" class="tasks-inline">{% csrf_token %}<input type="hidden" name="person" value="{{ m.person_id }}">
+      <button class="btn btn-outline btn-small" type="submit" aria-label="{% if m.person_id == me_id %}Leave this project{% else %}Remove {{ m.person.full_name }}{% endif %}">{% if m.person_id == me_id %}Leave{% else %}Remove{% endif %}</button></form>{% endif %}</div>{% endfor %}
+  {% if is_lead %}<form method="post" action="{% url 'tasks:member_add' project.public_id %}" class="tasks-inline">{% csrf_token %}
+    <input type="text" name="employee_id" maxlength="64" placeholder="Employee ID" aria-label="Employee ID to add" required>
+    <select name="role" aria-label="Role for the new member"><option value="member">Member</option><option value="lead">Lead</option></select>
+    <button class="btn btn-outline btn-small" type="submit">Add member</button></form>{% endif %}
 </div>
 {% endblock %}

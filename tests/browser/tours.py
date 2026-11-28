@@ -300,6 +300,7 @@ def register(g):
     register_project_restore(g)
     register_project_rename(g)
     register_milestone_edit(g)
+    register_project_members(g)
     register_subtask_edit(g)
     register_task_reorder(g)
     register_clear_completed(g)
@@ -9311,3 +9312,59 @@ def register_slides_chart(g):
                    expect=lambda: pg.is_visible("#sl-unreadable") and '"12"' in pg.evaluate("(k) => localStorage.getItem(k)", key), wait=1500)
         run_tour(ctx, "slides_chart", body, notes="Headless Chromium 390x844 emulated. A chart item in the real Slides page. One run.")
     g["DRILLS"]["tour_slides_chart"] = tour
+
+
+def register_project_members(g):
+    APP = g["APP"]
+
+    def tour(ctx):
+        import concurrent.futures
+        from urllib.parse import urlsplit
+
+        import django
+
+        django.setup()
+
+        def make():
+            from django.conf import settings
+            from django.test import Client
+
+            from apps.accounts.models import CustomUser
+
+            two = CustomUser.objects.get_or_create(
+                employee_id="ST-LIVE-2",
+                defaults={"full_name": "Second Synthetic", "email": "st-live-2@salowtech.com", "email_verified": True,
+                          "role": CustomUser.Role.EMPLOYEE, "status": CustomUser.Status.ACTIVE, "is_active": True})[0]
+            c = Client(HTTP_HOST="app.salowtech.com")
+            c.force_login(two)  # the second person's session is made on the server, as in the chat drill
+            return c.cookies[settings.SESSION_COOKIE_NAME].value, settings.SESSION_COOKIE_NAME
+
+        with concurrent.futures.ThreadPoolExecutor(1) as ex:
+            cookie, cname = ex.submit(make).result()
+        c2 = ctx.browser.new_context(viewport={"width": 390, "height": 844})
+        c2.add_cookies([{"name": cname, "value": cookie, "domain": urlsplit(APP).hostname, "path": "/"}])
+        pg2 = c2.new_page()
+        shots = os.environ.get("DRILL_VIDEO", "/tmp")
+
+        def body(t, pg):
+            txt = lambda: pg.inner_text("body")  # noqa: E731
+            txt2 = lambda: pg2.inner_text("body")  # noqa: E731
+            form = "form[action$='/members/add/']"
+            seen = {}
+            pg.goto(APP + "/tasks/projects/")
+            pg.wait_for_timeout(500)
+            t.step("STAGE 1 SET UP: lead makes a project called Launch", lambda: (pg.fill("input[name=name]", "Launch"), pg.click("button:has-text('Add project')")), expect=lambda: pg.inner_text(".tasks-head h2") == "Launch")
+            t.step("STAGE 1 SET UP: remember the project page", lambda: seen.update(url=pg.url), expect=lambda: "/tasks/projects/" in seen["url"])
+            t.step("STAGE 2 BEFORE: the second person has no access. The project page is not found and the list has no Launch", lambda: (pg2.goto(seen["url"]), pg2.wait_for_timeout(300)), expect=lambda: "Launch" not in txt2() and pg2.title().lower().startswith(("not found", "404")) or "not found" in txt2().lower(), wait=800)
+            t.step("STAGE 2 ADD: lead adds ST-LIVE-2 as a member (an unknown ID is refused first)", lambda: (pg.fill(form + " input[name=employee_id]", "NOPE"), pg.click("button:has-text('Add member')"), pg.wait_for_timeout(300), pg.fill(form + " input[name=employee_id]", "st-live-2"), pg.click("button:has-text('Add member')"), pg.wait_for_timeout(300), pg.locator(form).scroll_into_view_if_needed()), expect=lambda: "Member added." in txt() and "Second Synthetic" in txt(), wait=2200)
+            t.step("STAGE 3 MEMBER VIEW: the second person now sees Launch, can Leave, and has no add form, role or Remove controls and no employee IDs", lambda: (pg2.goto(seen["url"]), pg2.wait_for_timeout(300), pg2.locator("button[aria-label='Leave this project']").scroll_into_view_if_needed(), pg2.screenshot(path=shots + "/pm_member.png")), expect=lambda: pg2.locator("button[aria-label='Leave this project']").count() == 1 and pg2.locator("form[action$='/members/add/']").count() == 0 and pg2.locator("button:has-text('Set role')").count() == 0 and "(ST-LIVE" not in txt2(), wait=1500)
+            t.step("STAGE 4 ROLE: lead makes ST-LIVE-2 a lead", lambda: (pg.select_option("select[aria-label='Role for Second Synthetic']", "lead"), pg.click("form[action$='/members/role/']:has(select[aria-label='Role for Second Synthetic']) button"), pg.wait_for_timeout(300)), expect=lambda: "Role saved." in txt(), wait=1500)
+            t.step("STAGE 4 ROLE: the second person reloads and now has the add form and the lead's controls", lambda: (pg2.reload(), pg2.wait_for_timeout(300), pg2.locator("form[action$='/members/add/']").scroll_into_view_if_needed(), pg2.screenshot(path=shots + "/pm_lead.png")), expect=lambda: pg2.locator("form[action$='/members/add/']").count() == 1 and "(ST-LIVE-1)" in txt2(), wait=1500)
+            t.step("STAGE 4 ROLE: lead sets the role back to member; the second person's controls are gone again", lambda: (pg.select_option("select[aria-label='Role for Second Synthetic']", "member"), pg.click("form[action$='/members/role/']:has(select[aria-label='Role for Second Synthetic']) button"), pg.wait_for_timeout(300), pg2.reload(), pg2.wait_for_timeout(300)), expect=lambda: pg2.locator("form[action$='/members/add/']").count() == 0 and "Role saved." in txt(), wait=1500)
+            t.step("STAGE 5 LAST LEAD: the only lead presses Leave: refused", lambda: (pg.click("button[aria-label='Leave this project']"), pg.wait_for_timeout(300)), expect=lambda: "at least one lead" in txt(), wait=1500)
+            t.step("STAGE 6 REMOVE: lead removes Second Synthetic", lambda: (pg.click("button[aria-label='Remove Second Synthetic']"), pg.wait_for_timeout(300)), expect=lambda: "Removed from the project." in txt() and "Second Synthetic" not in txt(), wait=1500)
+            t.step("STAGE 6 REMOVE: the second person reloads the project: access is gone (not found), and the project list no longer shows Launch", lambda: (pg2.reload(), pg2.wait_for_timeout(300), pg2.screenshot(path=shots + "/pm_removed.png")), expect=lambda: "Role for" not in txt2() and "Leave this project" not in txt2() and "Launch" not in txt2(), wait=1500)
+            t.step("STAGE 6 REMOVE: the list page for the second person has no Launch", lambda: (pg2.goto(APP + "/tasks/projects/"), pg2.wait_for_timeout(300)), expect=lambda: "Launch" not in txt2(), wait=1000)
+        run_tour(ctx, "project_members", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. Two real people in two browser contexts; the video records the lead, the second person's pages are checked by step assertions and screenshots. Stages: before access, add, member view, role change both ways, last lead cannot leave, remove and access gone. Not shown: tasks reassigned on removal (unit tests).", unshown=["second person's view is not in the video", "task unassignment"])
+
+    g["DRILLS"]["tour_project_members"] = tour

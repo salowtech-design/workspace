@@ -62,4 +62,7 @@ urlpatterns = [
         project_views.assign_project_task,
         name="project_assign",
     ),
+    path("projects/<uuid:project_id>/members/add/", project_views.add_member, name="member_add"),
+    path("projects/<uuid:project_id>/members/remove/", project_views.remove_member, name="member_remove"),
+    path("projects/<uuid:project_id>/members/role/", project_views.member_role, name="member_role"),
 ]

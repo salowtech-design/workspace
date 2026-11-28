@@ -1,11 +1,10 @@
-"""Projects, stage 2 first step: create, see, read the member list, read the board.
-Member add/remove, project tasks and milestones are NOT built: what membership reveals and who
-may add people is an open policy choice. Nothing here notifies anyone."""
+"""Projects: create, see, members (add, remove, role), the board, tasks, milestones, comments.
+Only a lead changes membership; anyone may leave on their own. Nothing here notifies anyone."""
 
 import datetime
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F, Max
 from django.db.models.functions import Lower
 from django.http import Http404
@@ -95,6 +94,108 @@ def _lock_as_lead(user, project):
     if m.role != ProjectMember.LEAD:
         raise PermissionDenied
     return p
+
+
+MEMBER_ROLES = (ProjectMember.LEAD, ProjectMember.MEMBER)
+
+
+def _for_update(qs):
+    """A locking read: it sees the latest committed rows, not the snapshot this transaction started with, and holds them until commit.
+    Every membership fact a member change depends on is read this way, under the project lock."""
+    return qs.select_for_update()
+
+
+def _row(project, person):
+    return _for_update(ProjectMember.objects.filter(project=project, person=person)).first()
+
+
+def _live_lead_rows(project):
+    from apps.accounts.models import CustomUser
+
+    return list(
+        _for_update(
+            ProjectMember.objects.filter(
+                project=project,
+                role=ProjectMember.LEAD,
+                removed_at__isnull=True,
+                person_id__in=CustomUser.objects.filter(is_active=True).values("pk"),
+            )
+        )
+    )
+
+
+def _other_live_lead(project, row):
+    return any(r.pk != row.pk for r in _live_lead_rows(project))
+
+
+@transaction.atomic
+def add_member(user, project, person, role=ProjectMember.MEMBER):
+    """A lead adds an active person. Someone removed earlier is brought back with the new role. A current member is refused, not
+    changed (use set_member_role). The new member sees the project and its tasks, and can then be assigned tasks."""
+    p = _lock_as_lead(user, project)
+    if role not in MEMBER_ROLES:
+        raise ValidationError("Pick a role: lead or member.")
+    if person is None or not person.is_active or getattr(person, "status", "active") != "active":
+        raise ValidationError("No active employee with that ID.")
+    row = _row(p, person)
+    if row is not None and row.removed_at is None:
+        raise ValidationError("That person is already a member of this project.")
+    _pause()
+    if row is None:
+        try:
+            with transaction.atomic():
+                ProjectMember.objects.create(project=p, person=person, role=role, added_by=user)
+        except IntegrityError:
+            raise ValidationError("That person is already a member of this project.") from None
+    else:
+        ProjectMember.objects.filter(pk=row.pk).update(
+            removed_at=None, role=role, added_by=user, added_at=timezone.now()
+        )
+    audit(user, "tasks.member.add", "project", p.pk, person=person.pk, role=role)
+
+
+@transaction.atomic
+def remove_member(user, project, person):
+    """A lead removes a member, or a member leaves (person is the user). The last lead cannot go. Tasks the person held in this project become
+    unassigned and their version bumped (no per-task assignment history is kept beyond the audit row); their comments stay. Returns how many tasks were unassigned."""
+    p = _lock_project(project)
+    me = _row(p, user) if p.deleted_at is None else None
+    if me is None or me.removed_at is not None or not user.is_active:
+        raise Http404
+    if person.pk != user.pk and me.role != ProjectMember.LEAD:
+        raise PermissionDenied
+    row = _row(p, person)
+    if row is None or row.removed_at is not None:
+        raise ValidationError("That person is not a member of this project.")
+    if row.role == ProjectMember.LEAD and not _other_live_lead(p, row):
+        raise ValidationError("A project needs at least one lead. Make someone else a lead first.")
+    _pause()
+    ProjectMember.objects.filter(pk=row.pk).update(removed_at=timezone.now())
+    n = ProjectTask.objects.filter(project=p, assignee=person, deleted_at__isnull=True).update(
+        assignee=None, version=F("version") + 1, updated_at=timezone.now()
+    )
+    audit(user, "tasks.member.remove", "project", p.pk, person=person.pk, unassigned=n)
+    return n
+
+
+@transaction.atomic
+def set_member_role(user, project, person, role):
+    """A lead changes a current member's role. Demoting the last lead is refused."""
+    p = _lock_as_lead(user, project)
+    if role not in MEMBER_ROLES:
+        raise ValidationError("Pick a role: lead or member.")
+    row = _row(p, person)
+    if row is None or row.removed_at is not None:
+        raise ValidationError("That person is not a member of this project.")
+    if row.role == role:
+        return row
+    if row.role == ProjectMember.LEAD and not _other_live_lead(p, row):
+        raise ValidationError("A project needs at least one lead. Make someone else a lead first.")
+    _pause()
+    ProjectMember.objects.filter(pk=row.pk).update(role=role)
+    audit(user, "tasks.member.role", "project", p.pk, person=person.pk, role=role)
+    row.refresh_from_db()
+    return row
 
 
 def _pause():
