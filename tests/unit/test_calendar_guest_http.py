@@ -12,7 +12,7 @@ title and description.
     a valid edit and a cancel change no row; respond to accepted changes only G1's own guest row plus one audit row;
   - organiser O, the SAME edit and cancel payloads: the title becomes the new title and the status becomes cancelled, so the
     payloads are valid and the guest's no-change was a refusal.
-Limits: single events only (no series, skip, or all-day); guest add and remove after create is a held decision and is not
+Limits: single events only (no series, skip, or all-day); guest add and remove after create are tested in test_events_guests.py and are not
 touched; test client without CSRF; one machine, one run; not an authorization proof."""
 
 import datetime as dt
