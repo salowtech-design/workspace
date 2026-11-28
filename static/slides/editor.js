@@ -36,7 +36,7 @@
   function refresh() { if (drag) { pendingRefresh = true; return; } if (H) { render(); if (show.open) showDraw(); } }
   function el(n, at, tx) { var x = document.createElementNS(NS, n); Object.keys(at || {}).forEach(function (k) { x.setAttribute(k, at[k]); }); if (tx !== undefined) x.textContent = tx; return x; }
   // Shape and text of one item, shared by the editor and the slide show.
-  function drawEl(g, d, e) {
+  function drawEl(g, d, e, si) {
     if (e.type === "image") {
       var url = pictureUrl(e.img);
       if (url) { g.appendChild(el("image", { href: url, x: e.x, y: e.y, width: e.w, height: e.h, preserveAspectRatio: "xMidYMid meet" })); return; }
@@ -46,11 +46,11 @@
       return;
     }
     if (e.type === "table") {
-      var lay = S.tableLayout(e), hc = S.color(d, e), fg = S.THEMES[d.theme].fg;
+      var lay = S.tableLayout(e), hc = S.color(d, e), fg = S.onFill(S.bgOf(d, si));
       lay.cells.forEach(function (c) {
         g.appendChild(el("rect", { x: c.x, y: c.y, width: c.w, height: c.h, fill: c.head ? hc : "none", stroke: fg, "stroke-width": 1 }));
-        var ta = { x: c.x + 4, "font-size": e.size, fill: c.head ? S.onFill(hc) : fg, "font-family": "sans-serif" }; if (c.head) ta["font-weight"] = "bold";
-        var t = el("text", ta); c.lines.forEach(function (ln, k) { t.appendChild(el("tspan", { x: c.x + 4, y: c.y + 3 + e.size + k * lay.lh }, ln)); }); g.appendChild(t);
+        var ta = { x: c.x + 4, "font-size": lay.fs, fill: c.head ? S.onFill(hc) : fg, "font-family": "sans-serif" }; if (c.head) ta["font-weight"] = "bold";
+        var t = el("text", ta); c.lines.forEach(function (ln, k) { t.appendChild(el("tspan", { x: c.x + 4, y: c.y + 3 + lay.fs + k * lay.lh }, ln)); }); g.appendChild(t);
       });
       return;
     }
@@ -142,9 +142,9 @@
     svg.appendChild(el("title", {}, "Slide " + (cur + 1) + " of " + d.slides.length));
     svg.appendChild(el("desc", {}, (editMaster ? "Master items: " + (S.describeEls(tgt()).join("; ") || "none") : (S.masterOf(d, cur).length ? "Master items: " + S.describeEls(S.masterOf(d, cur)).join("; ") + ". Slide items: " : "") + (S.describe(d, cur).join("; ") || "Empty slide"))));
     svg.appendChild(el("rect", { x: 0, y: 0, width: S.W, height: S.H, fill: editMaster ? th.bg : S.bgOf(d, cur) }));
-    if (!editMaster) S.masterOf(d, cur).forEach(function (e) { var g = el("g", {}); drawEl(g, d, e); svg.appendChild(g); });
+    if (!editMaster) S.masterOf(d, cur).forEach(function (e) { var g = el("g", {}); drawEl(g, d, e, cur); svg.appendChild(g); });
     tgt().forEach(function (e) {
-      var g = el("g", {}); drawEl(g, d, e);
+      var g = el("g", {}); drawEl(g, d, e, cur);
       var hit = el("rect", { x: e.x, y: e.y, width: e.w, height: e.h, fill: "transparent", stroke: e.id === selId ? "#2e6f95" : "none", "stroke-width": 3, "stroke-dasharray": "8 4", "data-id": e.id });
       hit.addEventListener("pointerdown", function (ev) { ev.preventDefault(); beginDrag(ev, e, "move"); });
       g.appendChild(hit); svg.appendChild(g);
@@ -248,10 +248,12 @@
       tblShape = shape; host.textContent = "";
       for (var r = 0; r < rows; r++) { var row = document.createElement("div"); row.className = "slide-tools"; for (var c = 0; c < cols; c++) {
         var inp = document.createElement("input"); inp.type = "text"; inp.maxLength = S.MAX_CELL; inp.dataset.r = String(r); inp.dataset.c = String(c); inp.setAttribute("aria-label", "Table cell, row " + (r + 1) + ", column " + (c + 1));
-        inp.addEventListener("change", function () { var r2 = +this.dataset.r, c2 = +this.dataset.c, v = this.value; tblAct({ op: "cell", r: r2, c: c2, text: v }, "Cell row " + (r2 + 1) + ", column " + (c2 + 1) + " set."); });
+        inp.addEventListener("input", function () { this.dataset.dirty = "1"; });
+        inp.addEventListener("change", function () { delete this.dataset.dirty; var r2 = +this.dataset.r, c2 = +this.dataset.c, v = this.value; tblAct({ op: "cell", r: r2, c: c2, text: v }, "Cell row " + (r2 + 1) + ", column " + (c2 + 1) + " set."); });
         row.appendChild(inp); } host.appendChild(row); }
     }
-    [].forEach.call(host.querySelectorAll("input"), function (inp) { if (document.activeElement !== inp) inp.value = e.cells[+inp.dataset.r][+inp.dataset.c]; });
+    [].forEach.call(host.querySelectorAll("input"), function (inp) { if (!inp.dataset.dirty) inp.value = e.cells[+inp.dataset.r][+inp.dataset.c]; });
+    var ln = S.tableLayout(e), nt = $("sl-tbl-note"); nt.textContent = ln.cutN ? ln.cutN + (ln.cutN === 1 ? " cell is" : " cells are") + " shown shortened with ... because the text does not fit its row. The full text is kept. Make the table taller or the font smaller." : (ln.shrunk ? "The font is drawn smaller than " + e.size + " so one line fits each row." : "");
     $("sl-tbl-hdr").checked = e.hdr === true; $("sl-tbl-addrow").disabled = rows >= S.MAX_TBL; $("sl-tbl-delrow").disabled = rows <= 1; $("sl-tbl-addcol").disabled = cols >= S.MAX_TBL; $("sl-tbl-delcol").disabled = cols <= 1;
   }
   $("sl-tbl-hdr").addEventListener("change", function () { tblAct({ op: "header", on: this.checked }, this.checked ? "Header row on." : "Header row off."); });
@@ -587,7 +589,7 @@
     var hid = S.hiddenIds(d, showAt, showStep), an = d.slides[showAt].anim || [];
     S.masterOf(d, showAt).concat(d.slides[showAt].elements).forEach(function (e) {
       if (hid[e.id]) return;
-      var g = el("g", {}); drawEl(g, d, e);
+      var g = el("g", {}); drawEl(g, d, e, showAt);
       if (reveal && an[showStep - 1] && an[showStep - 1].el === e.id && an[showStep - 1].fx === "fade" && !reduced()) g.setAttribute("class", "sl-fadeel" + (an[showStep - 1].spd ? " sl-" + an[showStep - 1].spd : ""));
       svg.appendChild(g);
     });

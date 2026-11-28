@@ -71,12 +71,12 @@
           pg.drawImage(p, { x: e.x + (e.w - dw) / 2, y: H - e.y - (e.h - dh) / 2 - dh, width: dw, height: dh });
         }
         // A table: a header row in the item's colour (when on), every cell outlined in the theme text colour, text as laid out by the model.
-        function drawTable(pg, e) {
-          var lay = S.tableLayout(e), hc = S.color(deck, e), hcol = rgbOf(L, hc), tcol = rgbOf(L, th.fg), ef = font, hfont = fontFor({ b: true });
+        function drawTable(pg, e, si) {
+          var lay = S.tableLayout(e), hc = S.color(deck, e), hcol = rgbOf(L, hc), tcol = rgbOf(L, S.onFill(S.bgOf(deck, si))), ef = font, hfont = fontFor({ b: true });
           lay.cells.forEach(function (c) {
             pg.drawRectangle({ x: c.x, y: H - c.y - c.h, width: c.w, height: c.h, color: c.head ? hcol : undefined, borderColor: tcol, borderWidth: 1 });
             var col = c.head ? rgbOf(L, S.onFill(hc)) : tcol, f = c.head ? hfont : ef;
-            c.lines.forEach(function (ln, k) { pg.drawText(ln, { x: c.x + 4, y: H - (c.y + 3 + e.size + k * lay.lh), size: e.size, font: f, color: col }); });
+            c.lines.forEach(function (ln, k) { pg.drawText(ln, { x: c.x + 4, y: H - (c.y + 3 + lay.fs + k * lay.lh), size: lay.fs, font: f, color: col }); });
           });
         }
         deck.slides.forEach(function (s) {
@@ -84,7 +84,7 @@
           pg.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgbOf(L, S.bgOf(deck, deck.slides.indexOf(s))) });
           S.masterOf(deck, deck.slides.indexOf(s)).concat(s.elements).forEach(function (e) {
             if (e.type === "image") return drawPicture(pg, e);
-            if (e.type === "table") return drawTable(pg, e);
+            if (e.type === "table") return drawTable(pg, e, deck.slides.indexOf(s));
             var c = S.color(deck, e);
             if (e.type === "rect") pg.drawRectangle({ x: e.x, y: H - e.y - e.h, width: e.w, height: e.h, color: rgbOf(L, c) });
             else if (e.type === "ellipse") pg.drawEllipse({ x: e.x + e.w / 2, y: H - e.y - e.h / 2, xScale: e.w / 2, yScale: e.h / 2, color: rgbOf(L, c) });

@@ -9158,6 +9158,12 @@ def register_slides_table(g):
                 pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
                 pg.locator("#sl-canvas-wrap").scroll_into_view_if_needed(); pg.wait_for_timeout(300)
                 pg.locator("#sl-canvas-wrap").screenshot(path=os.path.join(out, name + ".png"))
+            def snapfull(name):
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.wait_for_timeout(300)
+                r = pg.evaluate("() => { const a = document.getElementById('sl-canvas-wrap').getBoundingClientRect(), b = document.getElementById('sl-tbl').getBoundingClientRect(); return [a.top + scrollY, b.bottom + scrollY]; }")
+                pg.screenshot(path=os.path.join(out, name + ".png"), full_page=True, clip={"x": 0, "y": max(0, r[0] - 10), "width": 390, "height": r[1] - r[0] + 20})
             t.step("Add a 3 by 3 table: it is stored, version 13, with a header row, and the cell editor shows 9 boxes", lambda: (pg.fill("#sl-tbl-rows", "3"), pg.fill("#sl-tbl-cols", "3"), pg.click("#sl-add-table"), pg.wait_for_timeout(400)),
                    expect=lambda: len(tb()) == 1 and deck()["v"] == 13 and tb()[0].get("hdr") is True and pg.locator("#sl-tbl-cells input").count() == 9 and pg.is_visible("#sl-tbl"), wait=1500)
             def typecells():
@@ -9166,8 +9172,9 @@ def register_slides_table(g):
                         cell(r, c).fill(txt); cell(r, c).press("Tab"); pg.wait_for_timeout(120)
             t.step("Type the cells (Tab after each): all 9 are stored as typed, and the cell boxes were not rebuilt under the typing", typecells,
                    expect=lambda: tb()[0]["cells"][1][2].startswith("a very long note") and tb()[0]["cells"][0] == ["Name", "Qty", "Note"] and tb()[0]["cells"][2] == ["Pears", "7", "ok"], wait=1500)
-            t.step("The long cell is drawn shortened with ... and the stored text is whole", lambda: (snap("slides_table_editor"),),
-                   expect=lambda: "..." in pg.inner_text("#sl-canvas-wrap") and len(tb()[0]["cells"][1][2]) > 40, wait=1200)
+            note = "a very long note that cannot fit in one short row of the table"
+            t.step("The cell box stops typing at 60 characters (the stored text is the first 60); the stage draws it shortened with ..., so display shortening is separate from the stored text", lambda: (snap("slides_table_editor"), snapfull("slides_table_full390")),
+                   expect=lambda: tb()[0]["cells"][1][2] == note[:60] and len(note) > 60 and "..." in pg.inner_text("#sl-canvas-wrap") and tb()[0]["cells"][1][2] not in pg.inner_text("#sl-canvas-wrap"), wait=1200)
             t.step("Header row off: the flag is gone", lambda: (pg.uncheck("#sl-tbl-hdr"), pg.wait_for_timeout(300)), expect=lambda: "hdr" not in tb()[0], wait=1200)
             t.step("Add a row: 4 rows and 12 boxes; Undo: back to 3 rows", lambda: (pg.click("#sl-tbl-addrow"), pg.wait_for_timeout(300)), expect=lambda: len(tb()[0]["cells"]) == 4 and pg.locator("#sl-tbl-cells input").count() == 12, wait=1200)
             t.step("Undo the row", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(300)), expect=lambda: len(tb()[0]["cells"]) == 3 and pg.locator("#sl-tbl-cells input").count() == 9, wait=1200)
@@ -9175,6 +9182,15 @@ def register_slides_table(g):
                    expect=lambda: len(tb()) == 1 and tb()[0]["cells"][2][0] == "Pears" and "Table, 3 by 3" in pg.inner_text("#sl-items") and deck()["v"] == 13, wait=1500)
             t.step("Select the table from the list: the text box is off and the cell editor appears; on a plain text item the cell editor is hidden", lambda: (pg.locator("#sl-items li button").first.click(), pg.wait_for_timeout(300)),
                    expect=lambda: pg.is_visible("#sl-tbl") and pg.is_disabled("#sl-text") and pg.is_disabled("#sl-bold"), wait=1200)
+            t.step("A dark slide background on the light theme: the table is read on it (outline and body text are the light colour the model picks for that background), full 390 px page frame saved", lambda: (pg.select_option("#sl-bg", label="Night"), pg.wait_for_timeout(400), snapfull("slides_table_night390")),
+                   expect=lambda: pg.evaluate("() => { const t = document.querySelector('#sl-canvas-wrap svg text'); return !!t && ['#ffffff', 'rgb(255, 255, 255)'].indexOf(t.getAttribute('fill')) >= 0 || (document.querySelector('#sl-canvas-wrap svg text') || {}).getAttribute('fill') === '#ffffff'; }") and "Night" in pg.evaluate("() => document.getElementById('sl-bg').selectedOptions[0].textContent"), wait=1200)
+            def stale():
+                cell(0, 0).fill("zz"); cell(0, 0).press("Enter"); pg.wait_for_timeout(300)
+                pg.evaluate("() => document.getElementById('sl-undo').click()"); pg.wait_for_timeout(300)
+            t.step("Enter commits a cell and keeps focus; Undo (without blur) puts the old text back in that same box, and leaving the box does not write the stale text again", stale,
+                   expect=lambda: cell(0, 0).input_value() == "Name" and tb()[0]["cells"][0][0] == "Name" and (cell(0, 0).press("Tab"), pg.wait_for_timeout(300)) and tb()[0]["cells"][0][0] == "Name", wait=1200)
+            t.step("A table with a font too big for its rows: the page says so in a note, and the stored size is unchanged", lambda: (pg.fill("#sl-size", "120"), pg.press("#sl-size", "Tab"), pg.wait_for_timeout(400)),
+                   expect=lambda: tb()[0]["size"] == 120 and "smaller" in pg.inner_text("#sl-tbl-note"), wait=1200)
             def badstore():
                 raw = pg.evaluate("(k) => localStorage.getItem(k)", key); d = json.loads(raw); d["slides"][0]["elements"][0]["cells"][1] = ["only one"]
                 pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(d)]); pg.reload(); pg.wait_for_selector("#sl-unreadable, #sl-add-text", timeout=15000); pg.wait_for_timeout(500)

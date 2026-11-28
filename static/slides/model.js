@@ -552,14 +552,15 @@
   // Where each table cell sits and which lines of its text are shown. Shared by the editor, the slide show and the PDF, so all three agree. A cell whose text does not fit
   // its row shows the lines that fit, with "..." at the end of the last one (the stored text is never cut).
   function tableLayout(e) {
-    var rows = e.cells.length, cols = e.cells[0].length, cw = e.w / cols, rh = e.h / rows, lh = e.size * 1.2, out = [];
-    var fit = Math.max(1, Math.floor((rh - 6) / lh));
+    var rows = e.cells.length, cols = e.cells[0].length, cw = e.w / cols, rh = e.h / rows, out = [], cutN = 0;
+    // The drawn size never passes what one line of a row can hold, so a large font on a short row cannot draw over the next row.
+    var fs = Math.max(4, Math.min(e.size, Math.floor((rh - 6) / 1.2))), lh = fs * 1.2, fit = Math.max(1, Math.floor((rh - 6) / lh));
     for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
-      var head = e.hdr === true && r === 0, lines = wrapLines(e.cells[r][c], e.size, cw - 8, head), cutOff = false;
-      if (lines.length > fit) { lines = lines.slice(0, fit); var last = lines[fit - 1]; lines[fit - 1] = (last.length > 3 ? last.slice(0, -3) : "") + "..."; cutOff = true; }
+      var head = e.hdr === true && r === 0, lines = wrapLines(e.cells[r][c], fs, cw - 8, head), cutOff = false;
+      if (lines.length > fit) { lines = lines.slice(0, fit); var last = lines[fit - 1]; lines[fit - 1] = (last.length > 3 ? last.slice(0, -3) : "") + "..."; cutOff = true; cutN++; }
       out.push({ r: r, c: c, x: e.x + c * cw, y: e.y + r * rh, w: cw, h: rh, head: head, lines: lines, cut: cutOff });
     }
-    return { rows: rows, cols: cols, cells: out, lh: lh };
+    return { rows: rows, cols: cols, cells: out, lh: lh, fs: fs, cutN: cutN, shrunk: fs < e.size };
   }
   var api = { tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.SalowSlides = api;

@@ -48,6 +48,13 @@ const deckWith = (els, v) => ({ v: v || 13, theme: "light", slides: [{ id: "s1",
   ok("layout gives one rectangle per cell that tile the table exactly, and marks the header row", lay.cells.length === 4 && lay.cells[0].head && !lay.cells[2].head && Math.abs(lay.cells[3].x + lay.cells[3].w - 480) < 1e-6 && Math.abs(lay.cells[3].y + lay.cells[3].h - 220) < 1e-6);
   ok("a cell that does not fit shows only the lines that fit, ends with ..., and says it was cut; the stored text is whole", lay.cells[3].cut && lay.cells[3].lines.length === 1 && lay.cells[3].lines[0].endsWith("...") && !lay.cells[0].cut);
   ok("every shown line fits the cell width", (() => { const e = tbl({ w: 300, h: 400, size: 16, cells: [["a long sentence that wraps over several lines in its cell", "x y z"]] }); const l = S.tableLayout(e); return l.cells.every((c) => c.lines.every((s) => s.length * e.size * 0.55 <= c.w - 8 + e.size)) && l.cells[0].lines.length > 1; })());
+  { const big = tbl({ size: 120, h: 80, w: 800, cells: [["aa", "bb"], ["cc", "dd"], ["ee", "ff"], ["gg", "hh"]] }); const l = S.tableLayout(big);
+    ok("a huge font on short rows is drawn smaller so every line stays inside its own row", l.fs < 120 && l.shrunk && l.cells.every((c) => c.lines.length * l.lh + 3 <= c.h + 1e-6 || c.lines.length === 1 && 3 + l.fs <= c.h + 1e-6));
+    ok("the stored size is not changed by the smaller drawing", S.validate(clone(deckWith([big]))).slides[0].elements[0].size === 120);
+    const tight = tbl({ size: 30, h: 60, cells: [["one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten", "b"], ["c", "d"], ["e", "f"]] }); const t = S.tableLayout(tight);
+    ok("cutN counts the cells shown shortened", t.cutN === 1 && t.cutN === t.cells.filter((c) => c.cut).length);
+    ok("a table that fits reports nothing cut and nothing shrunk", S.tableLayout(tbl()).cutN === 0 && !S.tableLayout(tbl()).shrunk);
+  }
   // PDF
   const noTbl = await P.build(L, S, deckWith([], 1));
   const pdfBytes = await P.build(L, S, S.validate(clone(good)));
