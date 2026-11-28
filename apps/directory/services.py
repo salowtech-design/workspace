@@ -46,8 +46,9 @@ def _org_name(name: str, what: str) -> str:
 
 
 def _fresh_admin(actor: CustomUser, message: str) -> CustomUser:
-    """Re-read the actor so a demoted or deactivated administrator object is not trusted."""
-    fresh = CustomUser.objects.filter(pk=actor.pk, role__in=_ORG_ADMINS, status=CustomUser.Status.ACTIVE, is_active=True).first()
+    """Re-read the actor so a demoted or deactivated administrator object is not trusted. Status is the same set the old role-only check
+    allowed in practice (active or onboarding); suspended and other inactive people are refused."""
+    fresh = CustomUser.objects.filter(pk=actor.pk, role__in=_ORG_ADMINS, status__in=_LIVE, is_active=True).first()
     if fresh is None:
         raise PermissionDenied(message)
     return fresh
@@ -109,7 +110,7 @@ def add_team_member(team: Team, user: CustomUser, actor: CustomUser) -> TeamMemb
     """Add a live employee to a team. Administrators and managers (the existing rule), re-read in the transaction."""
     with transaction.atomic():
         fresh = CustomUser.objects.filter(
-            pk=actor.pk, role__in=(*_ORG_ADMINS, CustomUser.Role.MANAGER), status=CustomUser.Status.ACTIVE, is_active=True
+            pk=actor.pk, role__in=(*_ORG_ADMINS, CustomUser.Role.MANAGER), status__in=_LIVE, is_active=True
         ).first()
         if fresh is None:
             raise PermissionDenied("Unauthorized to assign team memberships.")

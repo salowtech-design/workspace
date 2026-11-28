@@ -114,3 +114,27 @@ def test_unique_constraints_back_up_the_lead_and_membership_checks(people):
         TeamMembership.objects.create(team=t, user=emp)
     assert Department._meta.get_field("code").max_length == 32 and Department._meta.get_field("name").max_length == 128
     assert Team._meta.get_field("code").max_length == 32 and Team._meta.get_field("name").max_length == 128
+
+
+def test_onboarding_admin_and_manager_keep_what_the_role_check_allowed_suspended_or_inactive_do_not(people):
+    """Compatibility: the old services checked only the role string. A person still onboarding with an admin or manager role keeps that
+    access; a suspended or deactivated one, or one demoted since the object was loaded, is refused (the identity is re-read)."""
+    from django.core.exceptions import PermissionDenied
+
+    admin, boss, emp, gone = people
+    onb_admin = _emp("TU-OA", "Onboarding Admin", CustomUser.Role.ADMIN, CustomUser.Status.ONBOARDING)
+    onb_boss = _emp("TU-OB", "Onboarding Boss", CustomUser.Role.MANAGER, CustomUser.Status.ONBOARDING)
+    d = services.create_department("ONB", "Onboarding Dept", onb_admin)
+    t = services.create_team("OT", "Onboarding Team", d, None, onb_admin)
+    services.add_team_member(t, emp, onb_boss)
+    assert TeamMembership.objects.filter(team=t, user=emp).exists()
+    for status in (CustomUser.Status.SUSPENDED,):
+        CustomUser.objects.filter(pk=onb_admin.pk).update(status=status)
+        with pytest.raises(PermissionDenied):
+            services.create_department("ONB2", "x", onb_admin)
+        CustomUser.objects.filter(pk=onb_boss.pk).update(status=status)
+        with pytest.raises(PermissionDenied):
+            services.add_team_member(t, gone, onb_boss)
+    CustomUser.objects.filter(pk=onb_admin.pk).update(status=CustomUser.Status.ONBOARDING, is_active=False)
+    with pytest.raises(PermissionDenied):
+        services.create_team("OT2", "x", d, None, onb_admin)
