@@ -642,12 +642,18 @@ def add_comment(user, task, body):
     # person removed a moment ago cannot land a comment after the removal.
     project = _lock_project(task.project)
     task = ProjectTask.objects.select_for_update().get(pk=task.pk)
-    if task.deleted_at is not None or not can_view(user, project):
+    if task.deleted_at is not None or not _is_live_member(user, project):
         raise Http404
     _pause()
     c = TaskComment.objects.create(task=task, author=user, body=body)
     audit(user, "tasks.project.comment", "project_task", task.pk, comment=c.pk)
     return c
+
+
+def _is_live_member(user, project):
+    """Membership read as a locking (current) read after the project lock, so a removal committed a moment ago counts."""
+    row = _row(project, user)
+    return project.deleted_at is None and row is not None and row.removed_at is None and user.is_active
 
 
 def _own_comment(user, task, comment_id):
@@ -657,7 +663,7 @@ def _own_comment(user, task, comment_id):
 
     project = _lock_project(task.project)
     task = ProjectTask.objects.select_for_update().get(pk=task.pk)
-    if task.deleted_at is not None or not can_view(user, project):
+    if task.deleted_at is not None or not _is_live_member(user, project):
         raise Http404
     c = TaskComment.objects.select_for_update().filter(pk=comment_id, task=task, author=user).first()
     if c is None:

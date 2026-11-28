@@ -335,7 +335,6 @@ def task_comments(request, task_id):
 @require_POST
 def edit_task_comment(request, task_id, comment_id):
     t = pj.get_task(request.user, task_id)
-    sent = request.POST.get("body", "")[:4000]
     if throttled(request.user, "tasks-comment", COMMENT_LIMIT):
         messages.error(request, "Too many comment changes in a minute. Wait and try again.")
         return _comment_page(request, t, status=429)
@@ -352,6 +351,9 @@ def edit_task_comment(request, task_id, comment_id):
 @require_POST
 def delete_task_comment(request, task_id, comment_id):
     t = pj.get_task(request.user, task_id)
+    if request.POST.get("confirm") != "yes":
+        messages.error(request, "Tick the box to confirm. Nothing was deleted.")
+        return _comment_page(request, t, status=400)
     pj.delete_comment(request.user, t, comment_id)
     messages.success(request, "Comment deleted.")
     return redirect(reverse("tasks:project_comments", args=[t.public_id]))

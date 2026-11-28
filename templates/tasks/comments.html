@@ -12,8 +12,9 @@
   {% if older %}<p><a href="{% url 'tasks:project_comments' task.public_id %}?before={{ older }}">Older comments</a></p>{% endif %}
   {% for c in comments %}<div class="task-row comment"><span class="task-title">{{ c.author.full_name }}</span><span class="task-meta">{{ c.created_at|date:"j M Y, H:i" }}</span>{% if c.edited_at %}<span class="task-meta">(edited)</span>{% endif %}<p class="comment-body">{{ c.body }}</p>
     {% if c.author_id == request.user.id %}<details><summary class="task-meta">Edit or delete</summary>
+      <p class="task-meta">Saving an edit replaces the text and keeps no earlier version. Deleting removes the comment for everyone, and it cannot be undone.</p>
       <form method="post" action="{% url 'tasks:project_comment_edit' task.public_id c.pk %}">{% csrf_token %}<textarea name="body" rows="3" maxlength="2000" required>{{ c.body }}</textarea> <button class="btn btn-outline btn-small" type="submit">Save</button></form>
-      <form method="post" action="{% url 'tasks:project_comment_delete' task.public_id c.pk %}">{% csrf_token %}<button class="btn btn-outline btn-small" type="submit">Delete</button></form></details>{% endif %}</div>
+      <form method="post" action="{% url 'tasks:project_comment_delete' task.public_id c.pk %}">{% csrf_token %}<label class="task-meta"><input type="checkbox" name="confirm" value="yes" required> Yes, delete this comment for everyone</label> <button class="btn btn-outline btn-small" type="submit">Delete</button></form></details>{% endif %}</div>
   {% empty %}<p class="task-meta">No comments yet.</p>{% endfor %}
   <form method="post" action="{% url 'tasks:project_comments' task.public_id %}" class="comment-form">{% csrf_token %}
     <label for="cbody" class="task-meta">Add a comment</label>

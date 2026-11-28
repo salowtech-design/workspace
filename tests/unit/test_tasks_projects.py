@@ -1123,8 +1123,9 @@ def test_assigned_page_deleted_filter_and_membership_filter_each_discriminate(mo
 
 @pytest.mark.django_db
 def test_comment_author_edits_and_deletes_own_only_others_and_leads_get_404():
-    from apps.tasks.models import TaskComment
+    from apps.tasks.models import COMMENT_MAX, TaskComment
 
+    assert COMMENT_MAX == 2000 and 'maxlength="2000"' in open("templates/tasks/comments.html").read()  # the form limit is the service limit
     a, b = _u("CE-A"), _u("CE-B")
     p, t = _ptask(a)
     pj.add_member(a, p, b)
@@ -1136,7 +1137,7 @@ def test_comment_author_edits_and_deletes_own_only_others_and_leads_get_404():
     de = reverse("tasks:project_comment_delete", args=[t.public_id, c.pk])
     # the lead is not the author: 404, nothing changes (no lead moderation is built)
     assert ca.post(ed, {"body": "hacked"}).status_code == 404
-    assert ca.post(de).status_code == 404
+    assert ca.post(de, {"confirm": "yes"}).status_code == 404
     c.refresh_from_db()
     assert c.body == "mine" and c.edited_at is None
     # author edits: trimmed, marked edited; blank and over-long refused
@@ -1152,8 +1153,11 @@ def test_comment_author_edits_and_deletes_own_only_others_and_leads_get_404():
     # removed member can no longer edit or delete
     pj.remove_member(a, p, b)
     assert cb.post(ed, {"body": "late"}).status_code == 404
-    assert cb.post(de).status_code == 404
+    assert cb.post(de, {"confirm": "yes"}).status_code == 404
     pj.add_member(a, p, b)
-    assert cb.post(de).status_code == 302
+    # no confirmation, no delete (an accidental one-click post changes nothing)
+    r = cb.post(de)
+    assert r.status_code == 400 and TaskComment.objects.count() == 1 and "cannot be undone" in r.content.decode()
+    assert cb.post(de, {"confirm": "yes"}).status_code == 302
     assert TaskComment.objects.count() == 0
     assert cb.get(url).status_code == 200
