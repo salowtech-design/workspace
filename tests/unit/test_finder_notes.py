@@ -94,8 +94,8 @@ def test_project_card_notes_match_only_for_leads_not_members_removed_members_or_
     lead, member, gone, stranger = _u("SN-G"), _u("SN-H"), _u("SN-I"), _u("SN-J")
     p = pj.create_project(lead, "Board")
     pj.add_task(lead, p, p.columns.first().pk, "Card one", notes="ocelot detail")
-    ProjectMember.objects.create(project=p, person=member, role="member")
-    ProjectMember.objects.create(project=p, person=gone, role="lead", removed_at=timezone.now())
+    ProjectMember.objects.create(project=p, person=member, role="member", added_by=lead)
+    ProjectMember.objects.create(project=p, person=gone, role="lead", added_by=lead, removed_at=timezone.now())
     names = lambda u: [h[2] for h in search_tasks(u, "ocelot", 10)]
     assert names(lead) == ["Card one (matched in notes)"]
     assert names(member) == [] and names(gone) == [] and names(stranger) == []  # the board shows the member titles only
