@@ -468,21 +468,24 @@
     h.redo = function () { if (h.blocked) { h.note = BLOCK; return false; } if (!h.future.length) return false; h.past.push(copy(h.deck)); h.deck = h.future.pop(); h.persist("Redone."); return true; };
   }
   // Slide show keys: returns the new slide index, or null when the key does nothing here. Escape is handled by the dialog.
-  // Find and replace over the text of the slides' own items (not the master, not picture descriptions, not speaker notes). Plain text only: no wildcards, no
+  // Find and replace over the text of the slides' own items (not the master, not picture descriptions, not speaker notes; table cells are searched, and a result over MAX_CELL counts as tooLong). Plain text only: no wildcards, no
   // regex. Occurrences do not overlap, left to right. at = one slide index, or undefined for every slide. Nothing is cut: when any resulting text would pass
   // MAX_TEXT, nothing is replaced and tooLong lists the slide numbers.
   var FIND_MAX = 100;
   function pat(q, mc) { return typeof q === "string" && q.length && Array.from(q).length <= FIND_MAX ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), mc === true ? "gu" : "giu") : null; }
   function findText(d, q, mc, at) {
     var re = pat(q, mc), out = { total: 0, slides: [] }; if (!re) return out;
-    d.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; var c = 0; sl.elements.forEach(function (e) { if (e.type === "image") return; var m = e.text.match(re); if (m) c += m.length; }); if (c) { out.total += c; out.slides.push({ at: i, n: c }); } });
+    d.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; var c = 0; sl.elements.forEach(function (e) { if (e.type === "image") return; if (e.type === "table") { e.cells.forEach(function (rw) { rw.forEach(function (x) { var m = x.match(re); if (m) c += m.length; }); }); return; } var m = e.text.match(re); if (m) c += m.length; }); if (c) { out.total += c; out.slides.push({ at: i, n: c }); } });
     return out;
   }
   function replaceText(d, q, r, mc, at) {
     var re = pat(q, mc), res = { deck: null, count: 0, tooLong: [], invalid: false }; if (!re || typeof r !== "string" || Array.from(r).length > MAX_TEXT) return res;
     var n = copy(d);
     n.slides.forEach(function (sl, i) { if (at !== undefined && at !== i) return; sl.elements.forEach(function (e) {
-      if (e.type === "image") return; var m = e.text.match(re); if (!m) return;
+      if (e.type === "image") return;
+      if (e.type === "table") { e.cells = e.cells.map(function (rw) { return rw.map(function (x) { var m = x.match(re); if (!m) return x; var t = x.replace(re, function () { return r; }).replace(/\s+/g, " "); res.count += m.length;
+        if (Array.from(t).length > MAX_CELL) { if (res.tooLong.indexOf(i + 1) < 0) res.tooLong.push(i + 1); return x; } return t; }); }); return; }
+      var m = e.text.match(re); if (!m) return;
       var t = e.text.replace(re, function () { return r; }); res.count += m.length;
       if (Array.from(t).length > MAX_TEXT) { if (res.tooLong.indexOf(i + 1) < 0) res.tooLong.push(i + 1); return; } e.text = t; }); });
     if (res.tooLong.length || !res.count) { res.count = res.tooLong.length ? res.count : 0; return res; }

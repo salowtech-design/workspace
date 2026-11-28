@@ -9192,6 +9192,12 @@ def register_slides_table(g):
                    expect=lambda: cell(0, 0).input_value() == "Name" and tb()[0]["cells"][0][0] == "Name" and (cell(0, 0).press("Tab"), pg.wait_for_timeout(300)) and tb()[0]["cells"][0][0] == "Name" and pg.evaluate("() => !document.querySelector('#sl-tbl-cells input[data-r=\"0\"][data-c=\"1\"]').dataset.dirty"), wait=1200)
             t.step("A table with a font too big for its rows: the page says so in a note, and the stored size is unchanged", lambda: (pg.fill("#sl-size", "120"), pg.press("#sl-size", "Tab"), pg.wait_for_timeout(400)),
                    expect=lambda: tb()[0]["size"] == 120 and "smaller" in pg.inner_text("#sl-tbl-note"), wait=1200)
+            t.step("Find and replace reaches table cells: find 'Apples' gives 1 match, Replace in all slides changes the stored cell and the cell box, and one Undo brings it back", lambda: (pg.evaluate("() => { document.getElementById('sl-find').open = true; }"), pg.fill("#sl-find-q", "Apples"), pg.fill("#sl-find-r", "Plums"), pg.click("#sl-find-go"), pg.wait_for_timeout(200)),
+                   expect=lambda: "1 match" in pg.inner_text("#sl-find-status"), wait=1200)
+            t.step("Replace in all slides", lambda: (pg.click("#sl-rep-all"), pg.wait_for_timeout(400)),
+                   expect=lambda: tb()[0]["cells"][1][0] == "Plums" and cell(1, 0).input_value() == "Plums", wait=1200)
+            t.step("Undo the replace", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(400)),
+                   expect=lambda: tb()[0]["cells"][1][0] == "Apples" and cell(1, 0).input_value() == "Apples", wait=1200)
             def badstore():
                 raw = pg.evaluate("(k) => localStorage.getItem(k)", key); d = json.loads(raw); d["slides"][0]["elements"][0]["cells"][1] = ["only one"]
                 pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(d)]); pg.reload(); pg.wait_for_selector("#sl-unreadable, #sl-add-text", timeout=15000); pg.wait_for_timeout(500)

@@ -68,6 +68,18 @@ const deckWith = (els, v) => ({ v: v || 13, theme: "light", slides: [{ id: "s1",
   const doc = await L.PDFDocument.load(pdfBytes);
   ok("the PDF builds with a table: one page, larger than the empty deck's PDF", doc.getPageCount() === 1 && pdfBytes.length > noTbl.length);
   ok("the PDF refuses a table cell the font cannot draw, naming the item", (await (async () => { try { await P.build(L, S, S.validate(clone(deckWith([tbl({ cells: [["\u65e5\u672c", "b"], ["c", "d"]] })])))); return "built"; } catch (e) { return e.code + ":" + (e.items && e.items[0] && e.items[0].item); } })()) === "chars:1");
+  // find and replace over cells
+  { const fd = S.validate(clone(deckWith([tbl({ cells: [["Apple", "apple pie"], ["x", "APPLE"]] }), { id: "t2", type: "text", x: 0, y: 0, w: 300, h: 80, fill: "theme", text: "apple", size: 24 }])));
+    ok("find counts matches inside table cells and in text items", S.findText(fd, "apple", false).total === 4 && S.findText(fd, "Apple", true).total === 1);
+    const r = S.replaceText(fd, "apple", "pear", false);
+    ok("replace changes every table cell match and the text item", r.count === 4 && r.deck && JSON.stringify(r.deck.slides[0].elements[0].cells) === JSON.stringify([["pear", "pear pie"], ["x", "pear"]]) && r.deck.slides[0].elements[1].text === "pear" && r.deck.v === 13);
+    ok("replace leaves the original deck untouched", fd.slides[0].elements[0].cells[0][0] === "Apple");
+    const long = S.replaceText(fd, "x", "y".repeat(61), true);
+    ok("a replacement that would pass the cell limit changes nothing and names the slide", long.deck === null && long.tooLong.length === 1 && long.tooLong[0] === 1 && long.count > 0);
+    const ws = S.replaceText(fd, "x", "a   b", true);
+    ok("whitespace in a replacement is folded in a cell, as typing would", ws.deck && ws.deck.slides[0].elements[0].cells[1][0] === "a b");
+    ok("a table cell is not matched when only the (empty) text field would be", S.findText(S.validate(clone(deckWith([tbl({ cells: [["q", "q"]] })]))), "zz", false).total === 0);
+  }
   console.log(`${n - fails}/${n} slides table rows passed`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log("CRASH", e); process.exit(1); });
