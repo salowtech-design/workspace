@@ -274,6 +274,7 @@ def move_task(user, task, column_id, expected_version):
         raise ValidationError("Pick a column of this project.")
     if t.column_id == col.pk:
         return t  # no-op: no version bump, no audit
+    _pause()
     top = ProjectTask.objects.filter(column=col, deleted_at__isnull=True).aggregate(
         m=Max("position")
     )["m"]

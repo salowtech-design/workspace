@@ -197,3 +197,82 @@ def test_race_two_leads_add_the_same_person_once(monkeypatch):
         out = _threads([lambda: pj.add_member(a, p, c), lambda: pj.add_member(b, p, c, "lead")])
         assert sorted(out)[0] == "ok" and out.count("ok") == 1 and all(o == "ok" or o.startswith("refused") for o in out), out
         assert ProjectMember.objects.filter(project=p, person=c).count() == 1
+
+
+# ---- column delete versus the other writers that put a task into a column ----
+
+
+def _column_race(monkeypatch, kind, project_lock, locking_reads):
+    """A puts a task into column X (add, move or restore) and stops just before its write. B then deletes X, which holds no live task
+    yet. With the project lock B waits for A, then sees the live task and refuses. Without it B deletes X under A."""
+    import threading
+
+    from tests.unit.test_drive_services import _threads
+
+    a = _u("CR-A")
+    p = pj.create_project(a, "P")
+    cols = list(p.columns.order_by("position", "id"))
+    x = cols[1]
+    seed = pj.add_task(a, p, cols[0].pk, "seed")
+    if kind == "restore":
+        t = pj.add_task(a, p, x.pk, "gone")
+        pj.delete_task(a, t)
+    a_ready, b_done, me = threading.Event(), threading.Event(), threading.local()
+    if not project_lock:
+        monkeypatch.setattr(pj, "_lock_project", lambda q: Project.objects.get(pk=q.pk))
+    if not locking_reads:
+        monkeypatch.setattr(pj, "_for_update", lambda qs: qs)
+
+    def pause():
+        if me.name == "A":
+            a_ready.set()
+            b_done.wait(timeout=2.0)
+
+    monkeypatch.setattr(pj, "_pause", pause)
+
+    def run_a():
+        me.name = "A"
+        if kind == "add":
+            pj.add_task(a, p, x.pk, "new")
+        elif kind == "move":
+            pj.move_task(a, seed, x.pk, seed.version)
+        else:
+            pj.restore_task(a, t)
+
+    def run_b():
+        me.name = "B"
+        assert a_ready.wait(timeout=10)
+        try:
+            pj.delete_column(a, p, x.pk)
+        finally:
+            b_done.set()
+
+    out = _threads([run_a, run_b])
+    from apps.tasks.models import Column, ProjectTask
+
+    orphans = ProjectTask.objects.filter(project=p, deleted_at__isnull=True).exclude(
+        column__in=Column.objects.filter(project=p)
+    ).count()
+    return out, orphans, Column.objects.filter(pk=x.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["add", "move", "restore"])
+def test_forced_race_column_delete_waits_for_a_task_writer(monkeypatch, kind):
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, orphans, col_left = _column_race(monkeypatch, kind, project_lock=True, locking_reads=True)
+    assert out[0] == "ok" and out[1].startswith("refused") and col_left and orphans == 0, (out, orphans, col_left)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["add", "move", "restore"])
+def test_forced_race_column_delete_control_without_lock_goes_wrong(monkeypatch, kind):
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, orphans, col_left = _column_race(monkeypatch, kind, project_lock=False, locking_reads=False)
+    # observed: add and move hit the database foreign key (an unhandled error, a 500 in the app); restore returns ok/ok with the
+    # column already gone. Either way it is not the locked outcome (ok, then refused).
+    assert not (out[0] == "ok" and out[1].startswith("refused")) and (out == ["ok", "ok"] or any(o.startswith("error:IntegrityError") for o in out)), out
