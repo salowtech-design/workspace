@@ -302,6 +302,7 @@ def register(g):
     register_milestone_edit(g)
     register_project_members(g)
     register_project_structure(g)
+    register_calendar_guests(g)
     register_subtask_edit(g)
     register_task_reorder(g)
     register_clear_completed(g)
@@ -9419,6 +9420,63 @@ def register_project_members(g):
         run_tour(ctx, "project_members", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. Two real people in two browser contexts; the video records the lead, the second person's pages are checked by step assertions and screenshots. Stages: before access, add, member view, role change both ways, last lead cannot leave, remove and access gone. Not shown: tasks reassigned on removal (unit tests).", unshown=["second person's view is not in the video", "task unassignment"])
 
     g["DRILLS"]["tour_project_members"] = tour
+
+
+def register_calendar_guests(g):
+    APP = g["APP"]
+
+    def tour(ctx):
+        import concurrent.futures
+        from urllib.parse import urlsplit
+
+        import django
+
+        django.setup()
+
+        def make():
+            import datetime as dt
+
+            from django.conf import settings
+            from django.test import Client
+
+            from apps.accounts.models import CustomUser
+            from apps.events import services as es
+
+            two = CustomUser.objects.get_or_create(
+                employee_id="ST-LIVE-2",
+                defaults={"full_name": "Second Synthetic", "email": "st-live-2@salowtech.com", "email_verified": True,
+                          "role": CustomUser.Role.EMPLOYEE, "status": CustomUser.Status.ACTIVE, "is_active": True})[0]
+            org = CustomUser.objects.get(employee_id="ST-LIVE-1")
+            day = (dt.datetime.now() + dt.timedelta(days=3)).replace(hour=10, minute=0, second=0, microsecond=0)
+            ev = es.create_event(org, "Guest list check", day, day + dt.timedelta(hours=1), "Asia/Kolkata", [])
+            c = Client(HTTP_HOST="app.salowtech.com")
+            c.force_login(two)
+            return str(ev.public_id), settings.SESSION_COOKIE_NAME, c.cookies[settings.SESSION_COOKIE_NAME].value
+
+        with concurrent.futures.ThreadPoolExecutor(1) as ex:
+            eid, cname, cval = ex.submit(make).result()
+        c2 = ctx.browser.new_context(viewport={"width": 390, "height": 844})
+        c2.add_cookies([{"name": cname, "value": cval, "domain": urlsplit(APP).hostname, "path": "/"}])
+        pg2 = c2.new_page()
+        shots = os.environ.get("DRILL_VIDEO", "/tmp")
+
+        def body(t, pg):
+            txt = lambda: pg.inner_text("body")  # noqa: E731
+            txt2 = lambda: pg2.inner_text("body")  # noqa: E731
+            url = APP + "/calendar/event/%s/" % eid
+            pg.goto(APP + "/calendar/")
+            pg2.goto(url)
+            pg2.wait_for_timeout(300)
+            t.step("BEFORE: Second Synthetic opens the event link and gets a not-found page (not a guest yet)", lambda: None, expect=lambda: "Guest list check" not in txt2(), wait=1500)
+            pg.goto(url)
+            pg.wait_for_timeout(400)
+            t.step("ADD: the organiser types ST-LIVE-2 under Add guests and presses Add guests. The page says 1 guest added and lists ST-LIVE-2", lambda: (pg.fill("#add-guests", "st-live-2"), pg.click("button:has-text('Add guests')"), pg.wait_for_timeout(500), pg.locator("h3:text-is('Guests')").scroll_into_view_if_needed(), pg.screenshot(path=os.path.join(shots, "cal_guest_added.png"))), expect=lambda: "1 guest added." in txt() and "ST-LIVE-2" in txt() and "A guest you remove is not notified" in txt(), wait=2500)
+            t.step("ADD: Second Synthetic reloads the link and now sees the event", lambda: (pg2.goto(url), pg2.wait_for_timeout(300)), expect=lambda: "Guest list check" in txt2(), wait=2000)
+            t.step("REMOVE: the organiser presses Remove next to ST-LIVE-2. The page says Guest removed and the guest list is empty", lambda: (pg.click("button[aria-label='Remove guest ST-LIVE-2']"), pg.wait_for_timeout(500), pg.locator("h3:text-is('Guests')").scroll_into_view_if_needed(), pg.screenshot(path=os.path.join(shots, "cal_guest_removed.png"))), expect=lambda: "Guest removed." in txt() and "No guests." in txt(), wait=2500)
+            t.step("REMOVE: Second Synthetic reloads the link and gets a not-found page again", lambda: (pg2.goto(url), pg2.wait_for_timeout(300)), expect=lambda: "Guest list check" not in txt2(), wait=2000)
+        run_tour(ctx, "calendar_guests", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. The event was created by script as the signed-in organiser; the guest is a synthetic second employee in a separate browser context. Not shown: the in-app notice the added guest gets (unit tested), limits and refusals.", unshown=["added guest's notice", "refusals"])
+
+    g["DRILLS"]["tour_calendar_guests"] = tour
 
 
 def register_project_structure(g):

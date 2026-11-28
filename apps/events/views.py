@@ -515,6 +515,47 @@ def _back(request, event_id):
 
 @login_required
 @require_POST
+def add_guests_view(request, event_id):
+    ev = es.get_event(request.user, event_id)
+    if ev.organizer_id != request.user.pk:
+        from django.http import Http404
+
+        raise Http404
+    if _limited(request):
+        return redirect("events:detail", event_id=event_id)
+    try:
+        n = es.add_guests(request.user, event_id, _ids_to_pks(request.POST.get("guests")))
+        messages.success(request, f"{n} guest{'s' if n != 1 else ''} added. Each got one in-app notice. Nobody is emailed or pushed.")
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    return redirect("events:detail", event_id=event_id)
+
+
+@login_required
+@require_POST
+def remove_guest_view(request, event_id):
+    ev = es.get_event(request.user, event_id)
+    if ev.organizer_id != request.user.pk:
+        from django.http import Http404
+
+        raise Http404
+    if _limited(request):
+        return redirect("events:detail", event_id=event_id)
+    raw = request.POST.get("person", "")
+    if not raw.isdigit() or len(raw) > 18:
+        from django.http import Http404
+
+        raise Http404
+    try:
+        es.remove_guest(request.user, event_id, int(raw))
+        messages.success(request, "Guest removed. The event is gone from their calendar. They are not notified.")
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    return redirect("events:detail", event_id=event_id)
+
+
+@login_required
+@require_POST
 def skip_view(request, event_id):
     """Organiser cancels one occurrence of a repeating event (by its local date)."""
     ev = es.get_event(request.user, event_id)
