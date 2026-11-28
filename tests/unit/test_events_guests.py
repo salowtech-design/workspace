@@ -188,3 +188,13 @@ def test_race_two_adds_at_the_cap_only_one_fits(monkeypatch, locked):
         assert sorted(out) == ["ok", "refused:ValidationError"] and n == es.MAX_GUESTS, (out, n)
     else:
         assert n == es.MAX_GUESTS + 1, (out, n)  # the control: both got in, past the cap
+
+
+@pytest.mark.django_db
+def test_guest_table_really_has_the_unique_event_person_constraint():
+    """Read from the live database (TiDB in the real run), not from the migration file."""
+    from django.db import connection
+
+    with connection.cursor() as cur:
+        cons = connection.introspection.get_constraints(cur, Guest._meta.db_table)
+    assert any(c["unique"] and c["columns"] == ["event_id", "person_id"] for c in cons.values()), cons

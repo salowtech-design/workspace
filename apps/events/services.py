@@ -122,7 +122,7 @@ def _live_people(ids, exclude=None, lock=False):
     ids = {int(i) for i in ids}
     ids.discard(exclude)
     qs = User.objects.select_for_update() if lock else User.objects
-    found = list(qs.filter(pk__in=ids, is_active=True, status="active"))
+    found = list(qs.filter(pk__in=ids, is_active=True, status="active").order_by("pk"))
     if len(found) != len(ids):
         raise ValidationError(GUEST_ERROR)
     return found
