@@ -967,6 +967,7 @@ def test_race_removal_vs_comment(monkeypatch, locked):
     _need_mysql()
     if not locked:
         monkeypatch.setattr(pj, "_lock_project", lambda p: Project.objects.get(pk=p.pk))
+        monkeypatch.setattr(pj, "_for_update", lambda qs: qs)  # control: the membership read is plain too
     rounds = 2
     saw_commit, outcomes, after_removal = [], [], 0
     for i in range(rounds):
