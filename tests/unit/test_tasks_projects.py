@@ -350,6 +350,9 @@ def test_race_task_positions_are_unique_per_column(monkeypatch, locked):
 
     _need_mysql()
     _setup_race(monkeypatch, locked, 3)
+    if not locked:
+        # the control has neither the project lock nor the locking read of the column row (which now also orders position writers)
+        monkeypatch.setattr(pj, "_for_update", lambda qs: qs)
     a = _u(f"RP-A{locked}")
     p = pj.create_project(a, "P")
     col = p.columns.first().pk
