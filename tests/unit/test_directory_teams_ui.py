@@ -66,6 +66,9 @@ def test_team_members_added_by_admin_or_manager_active_people_only_and_once(peop
     assert "Add to team" not in _c(emp).get(reverse("directory:team_detail", args=[t.code])).content.decode()
     r = _c(emp).post(url, {"employee_id": "TU-EMP"}, follow=True)
     assert b"Only administrators and managers can add team members." in r.content and TeamMembership.objects.count() == 0
+    # the refusal is the same whether or not the ID exists: no way to probe employee IDs
+    r2 = _c(emp).post(url, {"employee_id": "NO-SUCH-ID"}, follow=True)
+    assert b"Only administrators and managers can add team members." in r2.content and b"Enter the employee ID" not in r2.content
     r = _c(boss).post(url, {"employee_id": "tu-emp"}, follow=True)
     assert b"Worker Person added to Core." in r.content and TeamMembership.objects.filter(team=t, user=emp).count() == 1
     assert b"already a member" in _c(admin).post(url, {"employee_id": "TU-EMP"}, follow=True).content
@@ -95,3 +98,19 @@ def test_directory_list_shows_the_manage_link_to_admins_only(people):
     admin, boss, emp, gone = people
     assert "Departments and teams" in _c(admin).get(reverse("directory:list")).content.decode()
     assert "Departments and teams" not in _c(boss).get(reverse("directory:list")).content.decode()
+
+
+def test_unique_constraints_back_up_the_lead_and_membership_checks(people):
+    """The checks after a lock read plain rows; the database constraints are what stop a concurrent duplicate. Shown directly."""
+    from django.db import IntegrityError, transaction
+
+    admin, boss, emp, gone = people
+    d = services.create_department("ENG", "Engineering", admin)
+    t = services.create_team("CORE", "Core", d, boss, admin)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Team.objects.create(code="OTHER", name="Other", department=d, lead=boss)  # one lead, one team
+    TeamMembership.objects.create(team=t, user=emp)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        TeamMembership.objects.create(team=t, user=emp)
+    assert Department._meta.get_field("code").max_length == 32 and Department._meta.get_field("name").max_length == 128
+    assert Team._meta.get_field("code").max_length == 32 and Team._meta.get_field("name").max_length == 128

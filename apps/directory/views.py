@@ -205,6 +205,10 @@ def create_team_view(request):
 def add_team_member_view(request, team_code: str):
     """An administrator or manager adds a live person to a team (the service's rule)."""
     team = get_object_or_404(Team, code=team_code.upper())
+    if request.user.role not in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN, CustomUser.Role.MANAGER):
+        # judged before any employee lookup, so the answer never depends on whether an ID exists
+        messages.error(request, "Only administrators and managers can add team members.")
+        return redirect("directory:team_detail", team_code=team.code)
     person = CustomUser.objects.filter(employee_id=request.POST.get("employee_id", "").strip().upper()).first()
     if person is None:
         messages.error(request, "Enter the employee ID of a person.")

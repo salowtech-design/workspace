@@ -82,7 +82,7 @@ def create_team(
     code, name = _org_code(code, "Team"), _org_name(name, "team")
     with transaction.atomic():
         _fresh_admin(actor, "Only administrators can create teams.")
-        if not Department.objects.filter(pk=department.pk).exists():
+        if Department.objects.select_for_update().filter(pk=department.pk).first() is None:
             raise ValidationError("Choose a department from the list.")
         if lead is not None:
             lead = CustomUser.objects.select_for_update().filter(pk=lead.pk, status__in=_LIVE, is_active=True).first()
@@ -113,9 +113,9 @@ def add_team_member(team: Team, user: CustomUser, actor: CustomUser) -> TeamMemb
         ).first()
         if fresh is None:
             raise PermissionDenied("Unauthorized to assign team memberships.")
-        if not CustomUser.objects.filter(pk=user.pk, status__in=_LIVE, is_active=True).exists():
+        if CustomUser.objects.select_for_update().filter(pk=user.pk, status__in=_LIVE, is_active=True).first() is None:
             raise ValidationError("Only an active person can join a team.")
-        if not Team.objects.select_for_update().filter(pk=team.pk).exists():
+        if Team.objects.select_for_update().filter(pk=team.pk).first() is None:
             raise Http404
         if TeamMembership.objects.filter(team=team, user=user).exists():
             raise ValidationError(f"{user.employee_id} is already a member of {team.name}.")
