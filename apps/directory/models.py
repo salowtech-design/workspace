@@ -148,6 +148,9 @@ class ReportingRelationship(models.Model):
         super().save(*args, **kwargs)
 
 
+OLD_LOCATION_DEFAULT = "Bangalore, India"  # filled in for every new profile before profiles could be edited; not something a person entered
+
+
 class EmployeeProfile(models.Model):
     """Extended public and contact profile for company directory."""
 
@@ -160,7 +163,7 @@ class EmployeeProfile(models.Model):
     emergency_contact = models.CharField(max_length=255, blank=True)
     designation = models.CharField(max_length=128, blank=True)
     bio = models.TextField(blank=True)
-    location = models.CharField(max_length=128, blank=True, default="Bangalore, India")
+    location = models.CharField(max_length=128, blank=True, default="")  # no generated default: it was "Bangalore, India" until this change, see OLD_LOCATION_DEFAULT
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

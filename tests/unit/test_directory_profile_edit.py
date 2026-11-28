@@ -82,3 +82,45 @@ def test_anonymous_edit_goes_to_sign_in(people):
     r = Client(HTTP_HOST=HOST).post(_url(emp), {"phone": "x"})
     assert r.status_code == 302 and "login" in r["Location"].lower()
     assert not EmployeeProfile.objects.filter(user=emp, phone="x").exists()
+
+
+def test_multiline_bio_posted_as_crlf_is_stored_as_lf_and_a_repeat_is_a_noop(people):
+    admin, boss, emp, oth = people
+    r = _c(emp).post(_url(emp), {"bio": "line one\r\nline two\rline three"}, follow=True)
+    assert b"Profile saved." in r.content
+    assert EmployeeProfile.objects.get(user=emp).bio == "line one\nline two\nline three"
+    r = _c(emp).post(_url(emp), {"bio": "line one\r\nline two\r\nline three"}, follow=True)
+    assert b"Nothing changed." in r.content and AuditLog.objects.filter(action="directory.profile_updated").count() == 1
+
+
+def test_new_profiles_have_no_generated_location_and_the_old_default_is_labelled_not_erased(people):
+    from apps.directory.models import OLD_LOCATION_DEFAULT
+
+    admin, boss, emp, oth = people
+    p = EmployeeProfile.objects.create(user=emp)
+    assert p.location == ""
+    page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
+    assert "Unconfirmed" not in page
+    EmployeeProfile.objects.filter(user=emp).update(location=OLD_LOCATION_DEFAULT)  # a row written before this change
+    page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
+    assert "Unconfirmed: the system filled this in" in page and f'value="{OLD_LOCATION_DEFAULT}"' in page  # shown, not erased
+    # someone who saved a different place is never labelled; nobody else's value is touched by a bulk rule
+    _c(emp).post(_url(emp), {"location": "Pune"}, follow=True)
+    page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
+    assert "Unconfirmed" not in page and 'value="Pune"' in page
+    # a saved edit that names the location counts as chosen, even for the same words
+    EmployeeProfile.objects.filter(user=emp).update(location=OLD_LOCATION_DEFAULT)
+    assert "Unconfirmed" not in _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_first_profile_save_by_two_requests_makes_one_profile(monkeypatch):
+    from tests.unit.test_drive_services import _threads
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    from apps.directory import services
+
+    emp = _emp("PE-RACE", "Race Person")
+    out = _threads([lambda: services.save_employee_profile(emp, {"phone": "1"}, emp), lambda: services.save_employee_profile(emp, {"bio": "b"}, emp)])
+    assert out == ["ok", "ok"] and EmployeeProfile.objects.filter(user=emp).count() == 1, out

@@ -11,6 +11,7 @@ from apps.directory.models import (
     CustomFieldDefinition,
     CustomFieldValue,
     Department,
+    OLD_LOCATION_DEFAULT,
     EmployeeProfile,
     OnboardingStep,
     OnboardingTask,
@@ -168,14 +169,29 @@ def assign_reporting_manager(
         return rel
 
 
+def location_is_unconfirmed(profile, user) -> bool:
+    """True for the value the system used to fill in for every new profile, when no saved edit of this person's location is on record.
+    The row alone cannot say who chose a location, so this only labels it; nothing is erased."""
+    from apps.core.models import AuditLog
+
+    if profile is None or profile.location != OLD_LOCATION_DEFAULT:
+        return False
+    for payload in AuditLog.objects.filter(action="directory.profile_updated", target_id=user.employee_id).values_list("payload_summary", flat=True):
+        if "location" in (payload or {}).get("updated_fields", []):
+            return False
+    return True
+
+
 PROFILE_LIMITS = {"phone": 32, "emergency_contact": 255, "bio": 500, "location": 128, "designation": 128}
 _PROFILE_LABELS = {"phone": "Phone", "emergency_contact": "Emergency contact", "bio": "Bio", "location": "Location", "designation": "Designation"}
 
 
-def update_employee_profile(
-    target_user: CustomUser, data: dict, actor: CustomUser
-) -> EmployeeProfile:
-    """Update profile data. Employee can update self; Admin can update any. Only the designation is admin-only.
+def update_employee_profile(target_user: CustomUser, data: dict, actor: CustomUser) -> EmployeeProfile:
+    return save_employee_profile(target_user, data, actor)[0]
+
+
+def save_employee_profile(target_user: CustomUser, data: dict, actor: CustomUser):
+    """Returns (profile, changed_field_names). Update profile data. Employee can update self; Admin can update any. Only the designation is admin-only.
     Values are trimmed, limited in length and refuse control characters; a save that changes nothing writes and audits nothing.
     The audit entry names the fields changed, never their values."""
     is_self = actor.id == target_user.id
@@ -190,7 +206,7 @@ def update_employee_profile(
     for key, raw in data.items():
         if key not in PROFILE_LIMITS:
             raise ValidationError("That field cannot be edited.")
-        val = (raw or "").strip()
+        val = (raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()  # a browser posts a textarea line break as CRLF
         if len(val) > PROFILE_LIMITS[key]:
             raise ValidationError(f"{_PROFILE_LABELS[key]} can be up to {PROFILE_LIMITS[key]} characters.")
         if any(ord(ch) < 32 and ch not in "\n" or ord(ch) == 127 for ch in val) or (key != "bio" and "\n" in val):
@@ -198,6 +214,7 @@ def update_employee_profile(
         clean[key] = val
 
     with transaction.atomic():
+        CustomUser.objects.select_for_update().get(pk=target_user.pk)  # the owner row serializes a first save: no duplicate-profile race
         profile, _ = EmployeeProfile.objects.select_for_update().get_or_create(user=target_user)
         changed = [k for k, v in clean.items() if getattr(profile, k) != v]
         if changed:
@@ -211,7 +228,7 @@ def update_employee_profile(
                 target_id=target_user.employee_id,
                 details={"updated_fields": changed},
             )
-    return profile
+    return profile, changed
 
 
 _ADMINS = (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN)

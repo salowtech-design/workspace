@@ -1044,6 +1044,16 @@ def register_manager_blank(g):
             ReportingRelationship.objects.filter(subordinate__employee_id__in=["ST-LIVE-2", "ST-LIVE-3"]).delete()  # a clean start, whatever ran before in this store
             prior["role"] = CustomUser.objects.get(employee_id="ST-LIVE-1").role
             CustomUser.objects.filter(employee_id="ST-LIVE-1").update(role=CustomUser.Role.ADMIN)
+            CustomUser.objects.filter(employee_id="ST-LIVE-3").update(role=CustomUser.Role.MANAGER)
+            from django.conf import settings
+            from django.test import Client
+
+            out = {}
+            for eid in ("ST-LIVE-2", "ST-LIVE-3"):
+                c = Client(HTTP_HOST="app.salowtech.com")
+                c.force_login(CustomUser.objects.get(employee_id=eid))
+                out[eid] = (settings.SESSION_COOKIE_NAME, c.cookies[settings.SESSION_COOKIE_NAME].value)
+            return out
 
         def restore():
             # undo this tour's fixture so a tour that runs later in the same store starts from the state it found, also after a failure
@@ -1051,12 +1061,20 @@ def register_manager_blank(g):
             from apps.directory.models import ReportingRelationship
 
             ReportingRelationship.objects.filter(subordinate__employee_id__in=["ST-LIVE-2", "ST-LIVE-3"]).delete()
+            CustomUser.objects.filter(employee_id="ST-LIVE-3").update(role=CustomUser.Role.EMPLOYEE)
             if prior.get("role"):
                 CustomUser.objects.filter(employee_id="ST-LIVE-1").update(role=prior["role"])
 
         prior = {}
+        from urllib.parse import urlsplit
+
         with concurrent.futures.ThreadPoolExecutor(1) as ex:
-            ex.submit(mk).result()
+            sess = ex.submit(mk).result()
+        pages = {}
+        for eid, (cname, cval) in sess.items():
+            cx = ctx.browser.new_context(viewport={"width": 390, "height": 844})
+            cx.add_cookies([{"name": cname, "value": cval, "domain": urlsplit(APP).hostname, "path": "/"}])
+            pages[eid] = cx.new_page()
 
         def body(t, pg):
             txt = lambda: pg.inner_text("body")  # noqa: E731
@@ -1070,6 +1088,17 @@ def register_manager_blank(g):
             t.step("PROFILE EDIT: as administrator fill Phone, Location and Designation on this person's profile and press Save profile. The page says Profile saved.", lambda: (pg.fill("#pf-phone", "555 0100"), pg.fill("#pf-location", "Pune"), pg.fill("#pf-designation", "Analyst"), pg.click("button:has-text('Save profile')"), pg.wait_for_timeout(500)), expect=lambda: "Profile saved." in txt() and pg.input_value("#pf-designation") == "Analyst" and pg.input_value("#pf-phone") == "555 0100", wait=2500)
             t.step("PROFILE EDIT: scroll to the form. It shows the saved values and says who can see phone and emergency contact", lambda: (pg.locator("form.profile-edit").scroll_into_view_if_needed(), pg.wait_for_timeout(300), pg.screenshot(path=os.path.join(os.environ.get("DRILL_VIDEO", "/tmp"), "people_profile_edit.png"))), expect=lambda: "administrators and managers only" in txt(), wait=2000)
             t.step("PROFILE EDIT: press Save profile again with nothing changed. The page says Nothing changed.", lambda: (pg.click("button:has-text('Save profile')"), pg.wait_for_timeout(500)), expect=lambda: "Nothing changed." in txt(), wait=2500)
+            own, mgr = pages["ST-LIVE-2"], pages["ST-LIVE-3"]
+            shots = os.environ.get("DRILL_VIDEO", "/tmp")
+            own.goto(APP + "/directory/profile/ST-LIVE-2/")
+            own.wait_for_timeout(400)
+            t.step("SELF EDIT (not an administrator): the person opens their own profile. The form is there, with no Designation field", lambda: own.locator("form.profile-edit").scroll_into_view_if_needed(), expect=lambda: own.locator("#pf-phone").count() == 1 and own.locator("#pf-designation").count() == 0, wait=2000)
+            t.step("SELF EDIT: they type a two-line bio (the browser posts the line break as CRLF), an emergency contact, and Save profile. Saved, and the bio keeps both lines", lambda: (own.fill("#pf-bio", "First line\nSecond line"), own.fill("#pf-emergency", "Mum 555 0202"), own.click("button:has-text('Save profile')"), own.wait_for_timeout(500)), expect=lambda: "Profile saved." in own.inner_text("body") and own.input_value("#pf-bio") == "First line\nSecond line", wait=2500)
+            t.step("SELF EDIT: press Save profile again with nothing changed. The page says Nothing changed.", lambda: (own.click("button:has-text('Save profile')"), own.wait_for_timeout(500), own.locator("form.profile-edit").scroll_into_view_if_needed(), own.screenshot(path=os.path.join(shots, "people_self_edit.png"))), expect=lambda: "Nothing changed." in own.inner_text("body"), wait=2500)
+            mgr.goto(APP + "/directory/profile/ST-LIVE-2/")
+            mgr.wait_for_timeout(400)
+            t.step("MANAGER VIEW: a manager opens that profile. They see the Phone and Emergency Contact values but there is no edit form", lambda: (mgr.locator("text=Emergency Contact").first.scroll_into_view_if_needed(), mgr.screenshot(path=os.path.join(shots, "people_manager_view.png"))), expect=lambda: "Mum 555 0202" in mgr.inner_text("body") and mgr.locator("form.profile-edit").count() == 0, wait=2000)
+            t.step("MANAGER VIEW: a manager posting to someone else's edit address is refused and nothing changes", lambda: (mgr.evaluate("async (u) => { const t = document.cookie; await fetch(u, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': (document.cookie.match(/csrftoken=([^;]+)/)||[])[1] || ''}, body: 'phone=hacked'}); }", APP + "/directory/profile/ST-LIVE-2/edit/"), mgr.wait_for_timeout(500), mgr.goto(APP + "/directory/profile/ST-LIVE-2/"), mgr.wait_for_timeout(300)), expect=lambda: "hacked" not in mgr.inner_text("body") and "555 0100" in mgr.inner_text("body"), wait=2500)
         try:
             run_tour(ctx, "manager_blank", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. Fixtures (ORM, not product features): ST-LIVE-1 is given the Admin role, plus two other people. Two steps: the list has no preselection, and pressing Set manager untouched changes nothing. Not shown: a non-administrator's view (no form, refusal in unit tests), inactive people.", unshown=["a non-administrator's view", "inactive people"])
         finally:

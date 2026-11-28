@@ -76,6 +76,7 @@ def employee_profile_view(request, employee_id: str):
     )
     is_self = request.user.pk == target_user.pk
     profile = EmployeeProfile.objects.filter(user=target_user).first()
+    location_unconfirmed = services.location_is_unconfirmed(profile, target_user)
     return render(
         request,
         "directory/profile.html",
@@ -83,6 +84,7 @@ def employee_profile_view(request, employee_id: str):
             "can_edit": is_self or is_admin,
             "can_edit_designation": is_admin,
             "profile_data": profile,
+            "location_unconfirmed": location_unconfirmed,
             "manager": rel.manager if rel else None,  # the same fact the org chart already shows to everyone who can open the directory
             "is_admin": is_admin,
             "manager_choices": CustomUser.objects.filter(status__in=live).exclude(pk=target_user.pk).order_by("full_name", "employee_id") if is_admin else [],
@@ -126,10 +128,8 @@ def edit_profile_view(request, employee_id: str):
         fields.append("designation")
     data = {k: request.POST[k] for k in fields if k in request.POST}
     try:
-        before = EmployeeProfile.objects.filter(user=target).values_list("updated_at", flat=True).first()
-        services.update_employee_profile(target, data, request.user)
-        after = EmployeeProfile.objects.filter(user=target).values_list("updated_at", flat=True).first()
-        messages.success(request, "Profile saved." if before != after else "Nothing changed.")
+        _, changed = services.save_employee_profile(target, data, request.user)
+        messages.success(request, "Profile saved." if changed else "Nothing changed.")
     except PermissionDenied:
         messages.error(request, "You can edit only your own profile.")
     except ValidationError as exc:

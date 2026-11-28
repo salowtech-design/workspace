@@ -54,7 +54,7 @@
             <p class="s-7326de92">Phone and emergency contact are shown on this page to administrators and managers only. Bio, location and designation are stored here and not shown to other people yet.</p>
             <p><label for="pf-phone">Phone</label><br><input class="form-input" id="pf-phone" name="phone" maxlength="32" value="{{ profile_data.phone|default:'' }}"></p>
             <p><label for="pf-emergency">Emergency contact</label><br><input class="form-input" id="pf-emergency" name="emergency_contact" maxlength="255" value="{{ profile_data.emergency_contact|default:'' }}"></p>
-            <p><label for="pf-location">Location</label><br><input class="form-input" id="pf-location" name="location" maxlength="128" value="{{ profile_data.location|default:'' }}"></p>
+            <p><label for="pf-location">Location</label><br><input class="form-input" id="pf-location" name="location" maxlength="128" value="{{ profile_data.location|default:'' }}">{% if location_unconfirmed %}<br><span class="s-7326de92">Unconfirmed: the system filled this in before profiles could be edited, and nobody has saved a location here. Replace it with the real one or clear it.</span>{% endif %}</p>
             {% if can_edit_designation %}<p><label for="pf-designation">Designation</label><br><input class="form-input" id="pf-designation" name="designation" maxlength="128" value="{{ profile_data.designation|default:'' }}"></p>{% endif %}
             <p><label for="pf-bio">Bio</label><br><textarea class="form-input" id="pf-bio" name="bio" rows="3" maxlength="500">{{ profile_data.bio|default:'' }}</textarea></p>
             <button class="btn btn-small" type="submit">Save profile</button></form>
