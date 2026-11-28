@@ -87,4 +87,4 @@ def test_slides_table_rows_pass_in_node():
         check=False,
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "35/35 slides table rows passed" in r.stdout
+    assert "39/39 slides table rows passed" in r.stdout

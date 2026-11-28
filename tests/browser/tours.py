@@ -9173,7 +9173,7 @@ def register_slides_table(g):
             t.step("Type the cells (Tab after each): all 9 are stored as typed, and the cell boxes were not rebuilt under the typing", typecells,
                    expect=lambda: tb()[0]["cells"][1][2].startswith("a very long note") and tb()[0]["cells"][0] == ["Name", "Qty", "Note"] and tb()[0]["cells"][2] == ["Pears", "7", "ok"], wait=1500)
             note = "a very long note that cannot fit in one short row of the table"
-            t.step("The cell box stops typing at 60 characters (the stored text is the first 60); the stage draws it shortened with ..., so display shortening is separate from the stored text", lambda: (snap("slides_table_editor"), snapfull("slides_table_full390")),
+            t.step("Filling a 62 character note through Playwright (which bypasses the box maxLength) stores the first 60: this is the model cut. The stage draws it shortened with ..., separate from the stored text", lambda: (snap("slides_table_editor"), snapfull("slides_table_full390")),
                    expect=lambda: tb()[0]["cells"][1][2] == note[:60] and len(note) > 60 and "..." in pg.inner_text("#sl-canvas-wrap") and tb()[0]["cells"][1][2] not in pg.inner_text("#sl-canvas-wrap"), wait=1200)
             t.step("Header row off: the flag is gone", lambda: (pg.uncheck("#sl-tbl-hdr"), pg.wait_for_timeout(300)), expect=lambda: "hdr" not in tb()[0], wait=1200)
             t.step("Add a row: 4 rows and 12 boxes; Undo: back to 3 rows", lambda: (pg.click("#sl-tbl-addrow"), pg.wait_for_timeout(300)), expect=lambda: len(tb()[0]["cells"]) == 4 and pg.locator("#sl-tbl-cells input").count() == 12, wait=1200)
@@ -9185,10 +9185,11 @@ def register_slides_table(g):
             t.step("A dark slide background on the light theme: the table is read on it (outline and body text are the light colour the model picks for that background), full 390 px page frame saved", lambda: (pg.select_option("#sl-bg", label="Night"), pg.wait_for_timeout(400), snapfull("slides_table_night390")),
                    expect=lambda: pg.evaluate("() => { const t = document.querySelector('#sl-canvas-wrap svg text'); return !!t && ['#ffffff', 'rgb(255, 255, 255)'].indexOf(t.getAttribute('fill')) >= 0 || (document.querySelector('#sl-canvas-wrap svg text') || {}).getAttribute('fill') === '#ffffff'; }") and "Night" in pg.evaluate("() => document.getElementById('sl-bg').selectedOptions[0].textContent"), wait=1200)
             def stale():
+                cell(0, 1).fill("typed"); cell(0, 1).fill("Qty"); cell(0, 1).press("Tab"); pg.wait_for_timeout(200)
                 cell(0, 0).fill("zz"); cell(0, 0).press("Enter"); pg.wait_for_timeout(300)
                 pg.evaluate("() => document.getElementById('sl-undo').click()"); pg.wait_for_timeout(300)
             t.step("Enter commits a cell and keeps focus; Undo (without blur) puts the old text back in that same box, and leaving the box does not write the stale text again", stale,
-                   expect=lambda: cell(0, 0).input_value() == "Name" and tb()[0]["cells"][0][0] == "Name" and (cell(0, 0).press("Tab"), pg.wait_for_timeout(300)) and tb()[0]["cells"][0][0] == "Name", wait=1200)
+                   expect=lambda: cell(0, 0).input_value() == "Name" and tb()[0]["cells"][0][0] == "Name" and (cell(0, 0).press("Tab"), pg.wait_for_timeout(300)) and tb()[0]["cells"][0][0] == "Name" and pg.evaluate("() => !document.querySelector('#sl-tbl-cells input[data-r=\"0\"][data-c=\"1\"]').dataset.dirty"), wait=1200)
             t.step("A table with a font too big for its rows: the page says so in a note, and the stored size is unchanged", lambda: (pg.fill("#sl-size", "120"), pg.press("#sl-size", "Tab"), pg.wait_for_timeout(400)),
                    expect=lambda: tb()[0]["size"] == 120 and "smaller" in pg.inner_text("#sl-tbl-note"), wait=1200)
             def badstore():

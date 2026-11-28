@@ -55,6 +55,13 @@ const deckWith = (els, v) => ({ v: v || 13, theme: "light", slides: [{ id: "s1",
     ok("cutN counts the cells shown shortened", t.cutN === 1 && t.cutN === t.cells.filter((c) => c.cut).length);
     ok("a table that fits reports nothing cut and nothing shrunk", S.tableLayout(tbl()).cutN === 0 && !S.tableLayout(tbl()).shrunk);
   }
+  { const raw = (cells) => ({ v: 13, theme: "light", slides: [{ id: "s1", notes: "", elements: [Object.assign(tbl(), { cells })] }] });
+    const L61 = "x".repeat(61), L60 = "x".repeat(60);
+    ok("import warning: a stored cell over 60 characters counts once, and validate cuts it to 60", S.countCut(raw([[L61, "b"], ["c", "d"]])) === 1 && S.validate(raw([[L61, "b"], ["c", "d"]])).slides[0].elements[0].cells[0][0].length === 60);
+    ok("import warning: a cell of exactly 60 or whitespace that folds to under 60 counts as nothing", S.countCut(raw([[L60, "b"], ["c", "d"]])) === 0 && S.countCut(raw([["a" + " ".repeat(30) + "b".repeat(30), "b"], ["c", "d"]])) === 0);
+    ok("import warning: several cells and a code-point count (emoji counted once)", S.countCut(raw([[L61, L61], ["\u{1F600}".repeat(60), "\u{1F600}".repeat(61)]])) === 3);
+    ok("import warning: a malformed table does not crash the counter", S.countCut({ slides: [{ elements: [{ type: "table", cells: [5, [1, null]] }, { type: "table", cells: "x" }] }] }) === 0);
+  }
   // PDF
   const noTbl = await P.build(L, S, deckWith([], 1));
   const pdfBytes = await P.build(L, S, S.validate(clone(good)));

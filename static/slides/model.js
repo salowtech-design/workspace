@@ -166,7 +166,9 @@
     raw.slides.forEach(function (s) {
       if (!s || typeof s !== "object") return;
       if (typeof s.notes === "string" && Array.from(s.notes).length > MAX_NOTES) n++;
-      (Array.isArray(s.elements) ? s.elements : []).forEach(function (e) { if (e && typeof e.text === "string" && Array.from(e.text).length > MAX_TEXT) n++; });
+      (Array.isArray(s.elements) ? s.elements : []).forEach(function (e) { if (e && typeof e.text === "string" && Array.from(e.text).length > MAX_TEXT) n++;
+        // A table cell is cut at MAX_CELL after its whitespace is folded, exactly as fixEl does; each cell over the limit counts once.
+        if (e && e.type === "table" && Array.isArray(e.cells)) e.cells.forEach(function (rw) { if (Array.isArray(rw)) rw.forEach(function (x) { if (typeof x === "string" && Array.from(x.replace(/\s+/g, " ")).length > MAX_CELL) n++; }); }); });
     });
     return n;
   }

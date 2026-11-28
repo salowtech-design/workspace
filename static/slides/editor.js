@@ -249,6 +249,7 @@
       for (var r = 0; r < rows; r++) { var row = document.createElement("div"); row.className = "slide-tools"; for (var c = 0; c < cols; c++) {
         var inp = document.createElement("input"); inp.type = "text"; inp.maxLength = S.MAX_CELL; inp.dataset.r = String(r); inp.dataset.c = String(c); inp.setAttribute("aria-label", "Table cell, row " + (r + 1) + ", column " + (c + 1));
         inp.addEventListener("input", function () { this.dataset.dirty = "1"; });
+        inp.addEventListener("blur", function () { var cur2 = sel(); if (cur2 && cur2.type === "table" && cur2.cells[+this.dataset.r] && this.value === cur2.cells[+this.dataset.r][+this.dataset.c]) delete this.dataset.dirty; });
         inp.addEventListener("change", function () { delete this.dataset.dirty; var r2 = +this.dataset.r, c2 = +this.dataset.c, v = this.value; tblAct({ op: "cell", r: r2, c: c2, text: v }, "Cell row " + (r2 + 1) + ", column " + (c2 + 1) + " set."); });
         row.appendChild(inp); } host.appendChild(row); }
     }
