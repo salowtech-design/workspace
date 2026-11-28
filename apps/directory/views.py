@@ -1,13 +1,14 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from apps.accounts.models import CustomUser
 from apps.accounts.permissions import PERM_TEAM_VIEW, PERM_USER_VIEW, has_permission, require_permission
 from apps.directory import services
-from apps.directory.models import EmployeeProfile, ReportingRelationship, Team, TeamMembership
+from apps.directory.models import Department, EmployeeProfile, ReportingRelationship, Team, TeamMembership
 from apps.directory.selectors import (
     get_departments,
     get_direct_reports,
@@ -34,6 +35,7 @@ def directory_list_view(request):
             "departments": departments,
             "query": query,
             "selected_dept": dept_code,
+            "can_manage_org": request.user.role in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN),
         },
     )
 
@@ -137,6 +139,86 @@ def edit_profile_view(request, employee_id: str):
     return redirect("directory:profile", employee_id=target.employee_id)
 
 
+def _is_org_admin(user):
+    return user.role in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN)
+
+
+@login_required
+@require_permission("accounts.user.view")
+def manage_org_view(request):
+    """Administrators only: departments and teams, with the forms to create them."""
+    if not _is_org_admin(request.user):
+        raise Http404
+    live = (CustomUser.Status.ACTIVE, CustomUser.Status.ONBOARDING)
+    return render(
+        request,
+        "directory/manage.html",
+        {
+            "departments": get_departments(),
+            "teams": Team.objects.select_related("department", "lead").order_by("department__name", "name"),
+            "people": CustomUser.objects.filter(status__in=live, is_active=True).order_by("full_name", "employee_id"),
+        },
+    )
+
+
+@login_required
+@require_permission("accounts.user.view")
+@require_POST
+def create_department_view(request):
+    if not _is_org_admin(request.user):
+        raise Http404
+    try:
+        d = services.create_department(request.POST.get("code", ""), request.POST.get("name", ""), request.user)
+        messages.success(request, f"Department {d.name} [{d.code}] created.")
+    except (ValidationError, PermissionDenied) as exc:
+        messages.error(request, " ".join(exc.messages) if isinstance(exc, ValidationError) else "Only administrators can create departments.")
+    return redirect("directory:manage")
+
+
+@login_required
+@require_permission("accounts.user.view")
+@require_POST
+def create_team_view(request):
+    if not _is_org_admin(request.user):
+        raise Http404
+    dept = Department.objects.filter(code=request.POST.get("department", "").strip().upper()).first()
+    lead = None
+    raw = request.POST.get("lead", "").strip().upper()
+    if raw:
+        lead = CustomUser.objects.filter(employee_id=raw).first()
+        if lead is None:
+            messages.error(request, "Choose the team lead from the list or leave it empty.")
+            return redirect("directory:manage")
+    try:
+        if dept is None:
+            raise ValidationError("Choose a department from the list.")
+        t = services.create_team(request.POST.get("code", ""), request.POST.get("name", ""), dept, lead, request.user)
+        messages.success(request, f"Team {t.name} [{t.code}] created.")
+    except (ValidationError, PermissionDenied) as exc:
+        messages.error(request, " ".join(exc.messages) if isinstance(exc, ValidationError) else "Only administrators can create teams.")
+    return redirect("directory:manage")
+
+
+@login_required
+@require_permission("directory.team.view")
+@require_POST
+def add_team_member_view(request, team_code: str):
+    """An administrator or manager adds a live person to a team (the service's rule)."""
+    team = get_object_or_404(Team, code=team_code.upper())
+    person = CustomUser.objects.filter(employee_id=request.POST.get("employee_id", "").strip().upper()).first()
+    if person is None:
+        messages.error(request, "Enter the employee ID of a person.")
+    else:
+        try:
+            services.add_team_member(team, person, request.user)
+            messages.success(request, f"{person.full_name} added to {team.name}.")
+        except PermissionDenied:
+            messages.error(request, "Only administrators and managers can add team members.")
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+    return redirect("directory:team_detail", team_code=team.code)
+
+
 @login_required
 @require_permission("directory.team.view")
 def team_detail_view(request, team_code: str):
@@ -154,6 +236,7 @@ def team_detail_view(request, team_code: str):
             "team": team,
             "memberships": memberships,
             "can_open_profiles": has_permission(request.user, PERM_USER_VIEW),  # else plain IDs, no links
+            "can_add_members": request.user.role in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN, CustomUser.Role.MANAGER),
         },
     )
 

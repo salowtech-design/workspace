@@ -22,6 +22,7 @@
             </select>
             <button type="submit" class="btn btn-primary">Filter</button>
             <a href="{% url 'directory:org' %}" class="btn btn-outline">Org chart</a>
+            {% if can_manage_org %}<a href="{% url 'directory:manage' %}" class="btn btn-outline">Departments and teams</a>{% endif %}
         </form>
     </div>
 

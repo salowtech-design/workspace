@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.http import Http404
 
 from apps.accounts.models import CustomUser
 from apps.core.services import record_audit_event
@@ -21,65 +22,115 @@ from apps.directory.models import (
 )
 
 
-def create_department(code: str, name: str, actor: CustomUser) -> Department:
-    """Create a new department. Admin only."""
-    if actor.role not in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN):
-        raise PermissionDenied("Only administrators can create departments.")
+_CODE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,31}$")
+_ORG_ADMINS = (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN)
+_LIVE = (CustomUser.Status.ACTIVE, CustomUser.Status.ONBOARDING)
 
-    dept = Department.objects.create(code=code.strip().upper(), name=name.strip())
-    record_audit_event(
-        event_type="directory.department_created",
-        actor=actor,
-        target_entity="Department",
-        target_id=dept.code,
-        details={"name": dept.name},
-    )
+
+def _org_code(code: str, what: str) -> str:
+    code = (code or "").strip().upper()
+    if not _CODE.fullmatch(code):
+        raise ValidationError(f"{what} code must be 2 to 32 letters, digits, dashes or underscores, starting with a letter or digit.")
+    return code
+
+
+def _org_name(name: str, what: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise ValidationError(f"Give the {what} a name.")
+    if len(name) > 128:
+        raise ValidationError(f"{what} name can be up to 128 characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ValidationError(f"{what} name has characters that are not allowed.")
+    return name
+
+
+def _fresh_admin(actor: CustomUser, message: str) -> CustomUser:
+    """Re-read the actor so a demoted or deactivated administrator object is not trusted."""
+    fresh = CustomUser.objects.filter(pk=actor.pk, role__in=_ORG_ADMINS, status=CustomUser.Status.ACTIVE, is_active=True).first()
+    if fresh is None:
+        raise PermissionDenied(message)
+    return fresh
+
+
+def create_department(code: str, name: str, actor: CustomUser) -> Department:
+    """Create a new department. Admin only (re-read in the transaction)."""
+    code, name = _org_code(code, "Department"), _org_name(name, "department")
+    with transaction.atomic():
+        _fresh_admin(actor, "Only administrators can create departments.")
+        try:
+            with transaction.atomic():
+                dept = Department.objects.create(code=code, name=name)
+        except IntegrityError:
+            raise ValidationError(f"A department with code {code} already exists.") from None
+        record_audit_event(
+            event_type="directory.department_created",
+            actor=actor,
+            target_entity="Department",
+            target_id=dept.code,
+            details={"name": dept.name},
+        )
     return dept
 
 
 def create_team(
     code: str, name: str, department: Department, lead: CustomUser = None, actor: CustomUser = None
 ) -> Team:
-    """Create a new team within a department."""
-    if actor and actor.role not in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN):
+    """Create a new team within a department. Administrators only. The optional lead must be a live person who leads no other team."""
+    if actor is None or actor.role not in _ORG_ADMINS:
         raise PermissionDenied("Only administrators can create teams.")
-
-    team = Team.objects.create(
-        code=code.strip().upper(),
-        name=name.strip(),
-        department=department,
-        lead=lead,
-    )
-    record_audit_event(
-        event_type="directory.team_created",
-        actor=actor,
-        target_entity="Team",
-        target_id=team.code,
-        details={"name": team.name, "department": department.code},
-    )
+    code, name = _org_code(code, "Team"), _org_name(name, "team")
+    with transaction.atomic():
+        _fresh_admin(actor, "Only administrators can create teams.")
+        if not Department.objects.filter(pk=department.pk).exists():
+            raise ValidationError("Choose a department from the list.")
+        if lead is not None:
+            lead = CustomUser.objects.select_for_update().filter(pk=lead.pk, status__in=_LIVE, is_active=True).first()
+            if lead is None:
+                raise ValidationError("The team lead must be an active person.")
+            if Team.objects.filter(lead=lead).exists():
+                raise ValidationError(f"{lead.employee_id} already leads another team.")
+        try:
+            with transaction.atomic():
+                team = Team.objects.create(code=code, name=name, department=department, lead=lead)
+        except IntegrityError:
+            raise ValidationError(f"A team with code {code} already exists, or that person already leads a team.") from None
+        record_audit_event(
+            event_type="directory.team_created",
+            actor=actor,
+            target_entity="Team",
+            target_id=team.code,
+            details={"name": team.name, "department": department.code},
+        )
     return team
 
 
 def add_team_member(team: Team, user: CustomUser, actor: CustomUser) -> TeamMembership:
-    """Add an employee to a team."""
-    if actor.role not in (
-        CustomUser.Role.SUPER_ADMIN,
-        CustomUser.Role.ADMIN,
-        CustomUser.Role.MANAGER,
-    ):
-        raise PermissionDenied("Unauthorized to assign team memberships.")
-
-    if TeamMembership.objects.filter(team=team, user=user).exists():
-        raise ValidationError(f"{user.employee_id} is already a member of {team.name}.")
-
-    membership = TeamMembership.objects.create(team=team, user=user)
-    record_audit_event(
-        event_type="directory.membership_added",
-        actor=actor,
-        target_entity="TeamMembership",
-        target_id=str(membership.id),
-        details={"team": team.code, "user": user.employee_id},
-    )
+    """Add a live employee to a team. Administrators and managers (the existing rule), re-read in the transaction."""
+    with transaction.atomic():
+        fresh = CustomUser.objects.filter(
+            pk=actor.pk, role__in=(*_ORG_ADMINS, CustomUser.Role.MANAGER), status=CustomUser.Status.ACTIVE, is_active=True
+        ).first()
+        if fresh is None:
+            raise PermissionDenied("Unauthorized to assign team memberships.")
+        if not CustomUser.objects.filter(pk=user.pk, status__in=_LIVE, is_active=True).exists():
+            raise ValidationError("Only an active person can join a team.")
+        if not Team.objects.select_for_update().filter(pk=team.pk).exists():
+            raise Http404
+        if TeamMembership.objects.filter(team=team, user=user).exists():
+            raise ValidationError(f"{user.employee_id} is already a member of {team.name}.")
+        try:
+            with transaction.atomic():
+                membership = TeamMembership.objects.create(team=team, user=user)
+        except IntegrityError:
+            raise ValidationError(f"{user.employee_id} is already a member of {team.name}.") from None
+        record_audit_event(
+            event_type="directory.membership_added",
+            actor=actor,
+            target_entity="TeamMembership",
+            target_id=str(membership.id),
+            details={"team": team.code, "user": user.employee_id},
+        )
     return membership
 
 

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Departments and teams — Salow Workspace{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h2>Departments and teams</h2>
+    <p><a href="{% url 'directory:list' %}">&larr; Directory</a></p>
+
+    <h3>Departments</h3>
+    <ul>{% for d in departments %}<li>{{ d.name }} [{{ d.code }}]</li>{% empty %}<li>No departments yet.</li>{% endfor %}</ul>
+    <form method="post" action="{% url 'directory:create_department' %}" class="manage-form">{% csrf_token %}
+        <p><label for="dp-code">Code</label><br><input class="form-input" id="dp-code" name="code" maxlength="32" required></p>
+        <p><label for="dp-name">Name</label><br><input class="form-input" id="dp-name" name="name" maxlength="128" required></p>
+        <button class="btn btn-small" type="submit">Create department</button>
+    </form>
+
+    <h3>Teams</h3>
+    <ul>{% for t in teams %}<li><a href="{% url 'directory:team_detail' t.code %}">{{ t.name }} [{{ t.code }}]</a> in {{ t.department.name }}{% if t.lead %}, lead {{ t.lead.full_name }}{% endif %}</li>{% empty %}<li>No teams yet.</li>{% endfor %}</ul>
+    <form method="post" action="{% url 'directory:create_team' %}" class="manage-form">{% csrf_token %}
+        <p><label for="tm-code">Code</label><br><input class="form-input" id="tm-code" name="code" maxlength="32" required></p>
+        <p><label for="tm-name">Name</label><br><input class="form-input" id="tm-name" name="name" maxlength="128" required></p>
+        <p><label for="tm-dept">Department</label><br><select class="form-input" id="tm-dept" name="department" required>{% for d in departments %}<option value="{{ d.code }}">{{ d.name }}</option>{% endfor %}</select></p>
+        <p><label for="tm-lead">Team lead (optional)</label><br><select class="form-input" id="tm-lead" name="lead"><option value="">No lead</option>{% for u in people %}<option value="{{ u.employee_id }}">{{ u.full_name }} ({{ u.employee_id }})</option>{% endfor %}</select></p>
+        <button class="btn btn-small" type="submit">Create team</button>
+    </form>
+</div>
+{% endblock %}

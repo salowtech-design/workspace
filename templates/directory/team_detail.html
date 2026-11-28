@@ -13,6 +13,10 @@
     </div>
 
     <h3 class="s-971b9625">Team Members</h3>
+    {% if can_add_members %}<form method="post" action="{% url 'directory:add_team_member' team.code %}" class="manage-form">{% csrf_token %}
+        <label for="tm-add">Add a person by employee ID</label><br>
+        <input class="form-input" id="tm-add" name="employee_id" maxlength="32" required>
+        <button class="btn btn-small" type="submit">Add to team</button></form>{% endif %}
     <div class="table-responsive">
         <table class="table">
             <thead>
