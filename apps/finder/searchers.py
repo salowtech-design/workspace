@@ -3,7 +3,7 @@ its own query (so hidden rows never crowd out visible ones); the shared hook the
 every hit as a backstop. Matching is case-insensitive through Upper() because TiDB's default
 collation is binary. Results are (type, object, title, url); the page shows only title and url."""
 
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.db.models.functions import Upper
 
 from apps.accounts.models import CustomUser
@@ -18,48 +18,60 @@ def _like(field, query):
     return Upper(field), query.upper()
 
 
-def _note_hint(title, text_fields, needle, label):
-    """A hit that matched only in the notes, location or description would show a title without the searched
-    word. Say where it matched. The title is untouched when the title itself matches."""
-    if needle in (title or "").upper():
-        return title
-    return f"{title} (matched in {label})"
+def _title_rank(name, needle):
+    """Database ordering: the title classes 0 to 3 when the title matches, 4 when the match is only in another field,
+    so notes-only rows never outrank (or crowd out of the row cap) a title match."""
+    return Case(
+        When(**{name + "__contains": needle}, then=relevance(name, needle)),
+        default=Value(4), output_field=IntegerField(),
+    )  # fmt: skip
+
+
+def _shown(title, needle, label):
+    """A hit that matched only in a field the title does not show would read as a title without the searched word.
+    Say where it matched. The title is untouched when the title itself matches. Display only: ranking uses the real title."""
+    return title if needle in (title or "").upper() else f"{title} (matched in {label})"
 
 
 def search_tasks(user, query, limit):
-    from apps.tasks.models import ProjectTask, Task
+    from apps.tasks.models import Project, ProjectMember, ProjectTask, Task
 
     needle = query.upper()
+    # Notes are matched only for people who can read the notes on a page: the list owner (the list shows notes and the
+    # edit page opens for the owner) and project leads (only leads reach the card edit form; the board shows titles only).
+    # An assignee on someone else's list sees the title only, so a match on notes would reveal text they cannot read.
     mine = (
         Task.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
-        .filter(Q(_t__contains=needle) | Q(_nt__contains=needle), deleted_at__isnull=True, task_list__deleted_at__isnull=True)
-        .filter(Q(task_list__owner=user) | Q(assignee=user))
+        .filter(deleted_at__isnull=True, task_list__deleted_at__isnull=True)
+        .filter(
+            Q(_t__contains=needle) & (Q(task_list__owner=user) | Q(assignee=user))
+            | Q(_nt__contains=needle) & Q(task_list__owner=user)
+        )
         .select_related("task_list")
-        .annotate(_rk=relevance("_t", needle))
+        .annotate(_rk=_title_rank("_t", needle))
         .order_by("_rk", "-id")[:limit]
     )
     found = []
     for t in mine:
-        if t.task_list.owner_id == user.pk:
-            found.append(("task", t, _note_hint(t.title, None, needle, "notes"), f"/tasks/list/{t.task_list.public_id}/"))
-        else:
-            found.append(("task", t, _note_hint(t.title, None, needle, "notes"), "/tasks/assigned/"))
+        rk = rank_text(t.title, query) if needle in t.title.upper() else 4
+        url = f"/tasks/list/{t.task_list.public_id}/" if t.task_list.owner_id == user.pk else "/tasks/assigned/"
+        found.append((rk, ("task", t, _shown(t.title, needle, "notes"), url)))
+    lead_projects = ProjectMember.objects.filter(person=user, removed_at__isnull=True, role=ProjectMember.LEAD).values("project_id")
     proj = (
         ProjectTask.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
-        .filter(Q(_t__contains=needle) | Q(_nt__contains=needle), deleted_at__isnull=True, project__deleted_at__isnull=True)
+        .filter(deleted_at__isnull=True, project__deleted_at__isnull=True)
         .filter(
-            project__members__person=user,
-            project__members__removed_at__isnull=True,
+            Q(_t__contains=needle, project__members__person=user, project__members__removed_at__isnull=True)
+            | Q(_nt__contains=needle, project_id__in=lead_projects)
         )
         .select_related("project")
-        .annotate(_rk=relevance("_t", needle))
+        .annotate(_rk=_title_rank("_t", needle))
         .distinct()
         .order_by("_rk", "-id")[:limit]
     )
     for t in proj:
-        found.append(("project_task", t, _note_hint(t.title, None, needle, "notes"), f"/tasks/projects/{t.project.public_id}/"))
-    from apps.tasks.models import Project
-
+        rk = rank_text(t.title, query) if needle in t.title.upper() else 4
+        found.append((rk, ("project_task", t, _shown(t.title, needle, "notes"), f"/tasks/projects/{t.project.public_id}/")))
     named = (
         Project.objects.annotate(_n=Upper("name"))
         .filter(_n__contains=needle, deleted_at__isnull=True)
@@ -69,28 +81,27 @@ def search_tasks(user, query, limit):
         .order_by("_rk", "-id")[:limit]
     )
     for p in named:
-        found.append(("project", p, p.name, f"/tasks/projects/{p.public_id}/"))
-    found.sort(key=lambda h: rank_text(h[2], query) if query.upper() in h[2].upper().split(" (MATCHED IN ")[0] else 4)  # stable: equal rank keeps the order above
-    yield from found
+        found.append((rank_text(p.name, query), ("project", p, p.name, f"/tasks/projects/{p.public_id}/")))
+    found.sort(key=lambda h: h[0])  # stable: equal rank keeps the order above
+    for _, hit in found:
+        yield hit
 
 
 def search_events(user, query, limit):
     from apps.events.models import Event, Guest
 
+    needle = query.upper()
+    # Organizers and guests (the same people the event page opens for) can read location and description there.
     rows = (
         Event.objects.annotate(_t=Upper("title"), _lc=Upper("location"), _ds=Upper("description"))
-        .filter(Q(_t__contains=query.upper()) | Q(_lc__contains=query.upper()) | Q(_ds__contains=query.upper()), status=Event.CONFIRMED)
+        .filter(Q(_t__contains=needle) | Q(_lc__contains=needle) | Q(_ds__contains=needle), status=Event.CONFIRMED)
         .filter(Q(organizer=user) | Q(pk__in=Guest.objects.filter(person=user).values("event_id")))
-        .annotate(_rk=relevance("_t", query.upper()))
+        .annotate(_rk=_title_rank("_t", needle))
         .order_by("_rk", "-start_utc")[:limit]
     )
-    needle = query.upper()
     for e in rows:
-        if needle in e.title.upper():
-            shown = e.title
-        else:
-            shown = f"{e.title} (matched in {'location' if needle in (e.location or '').upper() else 'description'})"
-        yield ("event", e, shown, f"/calendar/event/{e.public_id}/")
+        label = "location" if needle in (e.location or "").upper() else "description"
+        yield ("event", e, _shown(e.title, needle, label), f"/calendar/event/{e.public_id}/")
 
 
 def search_people(user, query, limit):

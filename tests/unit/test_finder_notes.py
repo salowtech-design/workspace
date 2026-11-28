@@ -56,14 +56,74 @@ def test_notes_location_description_found_by_owner_only_and_match_place_named():
 
 
 @pytest.mark.django_db
-def test_title_match_keeps_plain_title_and_ranks_before_a_notes_only_match():
+def test_title_match_keeps_plain_title_and_ranks_before_a_newer_notes_only_match():
     a = _u("SN-C")
     tl = ts.create_list(a, "Mine")
-    ts.create_task(a, tl, "Aardvark notes only", notes="has the word llama inside")
-    ts.create_task(a, tl, "Llama title", notes="llama too")
+    ts.create_task(a, tl, "Big llama title", notes="llama too")  # older, title matches inside a later word
+    for i in range(3):  # newer rows that match only in notes: a "newest first" order would put them in front
+        ts.create_task(a, tl, f"Aardvark {i}", notes="has the word llama inside")
     body = _body(a, "llama")
-    assert "Llama title" in body and "Llama title (matched" not in body
-    assert body.index("Llama title") < body.index("Aardvark notes only (matched in notes)")
+    assert "Big llama title" in body and "Big llama title (matched" not in body
+    assert body.index("Big llama title") < body.index("Aardvark 0 (matched in notes)")
+    from apps.finder.searchers import search_tasks
+
+    got = [h[2] for h in search_tasks(a, "llama", 2)]  # the row cap must keep the title match, not cut it
+    assert got[0] == "Big llama title" and len(got) == 2
+
+
+@pytest.mark.django_db
+def test_assignee_sees_title_matches_but_not_notes_matches_on_someone_elses_list():
+    from apps.finder.searchers import search_tasks
+
+    a, b = _u("SN-E"), _u("SN-F")
+    t1 = ts.create_task(a, ts.create_list(a, "Mine"), "Walrus errand", notes="plain")
+    t2 = ts.create_task(a, ts.create_list(a, "Mine2"), "Plain errand", notes="walrus in the notes")
+    ts.assign(a, t1, b)
+    ts.assign(a, t2, b)
+    assert [h[2] for h in search_tasks(b, "walrus", 10)] == ["Walrus errand"]  # the assignee's page shows no notes
+    assert sorted(h[2] for h in search_tasks(a, "walrus", 10)) == ["Plain errand (matched in notes)", "Walrus errand"]
+
+
+@pytest.mark.django_db
+def test_project_card_notes_match_only_for_leads_not_members_removed_members_or_deleted_projects():
+    from django.utils import timezone
+
+    from apps.finder.searchers import search_tasks
+    from apps.tasks.models import ProjectMember
+
+    lead, member, gone, stranger = _u("SN-G"), _u("SN-H"), _u("SN-I"), _u("SN-J")
+    p = pj.create_project(lead, "Board")
+    pj.add_task(lead, p, p.columns.first().pk, "Card one", notes="ocelot detail")
+    ProjectMember.objects.create(project=p, person=member, role="member")
+    ProjectMember.objects.create(project=p, person=gone, role="lead", removed_at=timezone.now())
+    names = lambda u: [h[2] for h in search_tasks(u, "ocelot", 10)]
+    assert names(lead) == ["Card one (matched in notes)"]
+    assert names(member) == [] and names(gone) == [] and names(stranger) == []  # the board shows the member titles only
+    assert [h[2] for h in search_tasks(member, "card one", 10)] == ["Card one"]  # titles still found
+    p.deleted_at = timezone.now()
+    p.save()
+    assert names(lead) == [] and [h[2] for h in search_tasks(lead, "card one", 10)] == []
+
+
+@pytest.mark.django_db
+def test_deleted_list_and_cancelled_event_and_guest_audience():
+    from apps.finder.searchers import search_events, search_tasks
+
+    a, g, x = _u("SN-K"), _u("SN-L"), _u("SN-M")
+    tl = ts.create_list(a, "Mine")
+    ts.create_task(a, tl, "Listed", notes="tapir note")
+    D = dt.datetime
+    ev = es.create_event(a, "Guesty", D(2026, 12, 3, 10), D(2026, 12, 3, 11), "Asia/Kolkata", guest_ids=[g.pk], location="Tapir hall", description="tapir plans")
+    ev2 = es.create_event(a, "Soon cancelled", D(2026, 12, 4, 10), D(2026, 12, 4, 11), "Asia/Kolkata", guest_ids=[g.pk], description="tapir later")
+    ev_names = lambda u: sorted(h[2] for h in search_events(u, "tapir", 10))
+    assert ev_names(a) == ["Guesty (matched in location)", "Soon cancelled (matched in description)"]
+    assert ev_names(g) == ev_names(a)  # a guest opens the page that shows both fields
+    assert ev_names(x) == []
+    es.cancel_event(a, ev2.public_id)
+    assert ev_names(a) == ["Guesty (matched in location)"] and ev_names(g) == ["Guesty (matched in location)"]
+    assert [h[2] for h in search_tasks(a, "tapir", 10)] == ["Listed (matched in notes)"]
+    ts.delete_list(a, tl)
+    assert list(search_tasks(a, "tapir", 10)) == []
 
 
 @pytest.mark.django_db

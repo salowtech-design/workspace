@@ -4180,6 +4180,11 @@ def register_search_tour(g, users):
             now = timezone.now() + dt.timedelta(days=2)
             Event.objects.create(organizer=me, title="Budget planning meeting", start_utc=now, end_utc=now + dt.timedelta(hours=1), tz="Asia/Kolkata")
             Event.objects.create(organizer=two, title="Budget offsite (not invited)", start_utc=now, end_utc=now + dt.timedelta(hours=1), tz="Asia/Kolkata")
+            Task.objects.create(task_list=mine, title="Call vendor", notes="ask about the Kiwifruit invoice", created_by=me)
+            Task.objects.create(task_list=theirs, title="Other call", notes="Kiwifruit secret of the other person", created_by=two)
+            Event.objects.create(organizer=me, title="Team lunch", location="Kiwifruit Cafe", description="", start_utc=now, end_utc=now + dt.timedelta(hours=1), tz="Asia/Kolkata")
+            Event.objects.create(organizer=me, title="Quarterly sync", location="", description="bring the kiwifruit numbers", start_utc=now, end_utc=now + dt.timedelta(hours=1), tz="Asia/Kolkata")
+            Event.objects.create(organizer=two, title="Hidden offsite", description="kiwifruit private to the other person", start_utc=now, end_utc=now + dt.timedelta(hours=1), tz="Asia/Kolkata")
 
         with concurrent.futures.ThreadPoolExecutor(1) as ex:
             ex.submit(fixture).result()
@@ -4198,6 +4203,14 @@ def register_search_tour(g, users):
             t.step("Where = Tasks: only the Task result", lambda: show(), expect=lambda: "Quarterly budget review" in txt() and "Budget planning meeting" not in txt(), wait=4000)
             go("/search/?q=budget&in=calendar")
             t.step("Where = Calendar: only the event result", lambda: show(), expect=lambda: "Budget planning meeting" in txt() and "Quarterly" not in txt(), wait=4000)
+            def frame(name):
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.wait_for_timeout(300)
+                pg.screenshot(path=os.path.join(out, name + ".png"), full_page=True)
+            go("/search/?q=kiwifruit")
+            t.step("Search kiwifruit everywhere: my task (notes), my two events (location, description) show with where they matched, the other person's task and events are not rendered; frame saved", lambda: (show(), frame("search_notes390")),
+                   expect=lambda: all(x in txt() for x in ["Call vendor (matched in notes)", "Team lunch (matched in location)", "Quarterly sync (matched in description)", "task titles and notes", "locations and descriptions"]) and all(x not in txt() for x in ["Other call", "Hidden offsite", "secret of the other person", "private to the other person"]), wait=3000)
             go("/search/?q=b")
             t.step("One letter is refused with a message", expect=lambda: "at least" in txt().lower(), wait=3000)
             go("/search/?q=zzqqnothing")
