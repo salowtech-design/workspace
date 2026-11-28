@@ -357,6 +357,7 @@ def register(g):
     register_slides_find(g)
     register_slides_versions(g)
     register_slides_versions_pics(g)
+    register_slides_table(g)
     register_slides_paste(g)
     register_slides_align(g)
     register_sheets_tab_dup(g)
@@ -9135,3 +9136,49 @@ def register_slides_versions_pics(g):
             pg.evaluate("() => { Storage.prototype.setItem = window.__oset; }")
         run_tour(ctx, "slides_versions_pics", body, notes="Headless Chromium 390x844 emulated. A deck with a stored picture through versions, plus a refused version save. One run.")
     g["DRILLS"]["tour_slides_versions_pics"] = tour
+
+
+def register_slides_table(g):
+    """A table item in the real Slides page: add, type cells, header off, add row, Undo, reload, a long cell shown shortened, and a bad stored table refused."""
+    APP = g["APP"]
+
+    def tour(ctx):
+        def body(t, pg):
+            pg.on("pageerror", lambda e: print("PGERR-STACK", str(getattr(e, "stack", e))[:500].replace("\n", " | ")))
+            pg.goto(APP + "/slides/")
+            pg.evaluate("localStorage.clear()")
+            pg.goto(APP + "/slides/")
+            pg.wait_for_selector("#sl-add-text", timeout=15000)
+            key = pg.evaluate("() => document.getElementById('slide-root').dataset.storeKey")
+            deck = lambda: json.loads(pg.evaluate("(k) => localStorage.getItem(k)", key))
+            tb = lambda: [e for e in deck()["slides"][0]["elements"] if e["type"] == "table"]
+            cell = lambda r, c: pg.locator('#sl-tbl-cells input[data-r="%d"][data-c="%d"]' % (r, c))
+            def snap(name):
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.locator("#sl-canvas-wrap").scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+                pg.locator("#sl-canvas-wrap").screenshot(path=os.path.join(out, name + ".png"))
+            t.step("Add a 3 by 3 table: it is stored, version 13, with a header row, and the cell editor shows 9 boxes", lambda: (pg.fill("#sl-tbl-rows", "3"), pg.fill("#sl-tbl-cols", "3"), pg.click("#sl-add-table"), pg.wait_for_timeout(400)),
+                   expect=lambda: len(tb()) == 1 and deck()["v"] == 13 and tb()[0].get("hdr") is True and pg.locator("#sl-tbl-cells input").count() == 9 and pg.is_visible("#sl-tbl"), wait=1500)
+            def typecells():
+                for r, row in enumerate([["Name", "Qty", "Note"], ["Apples", "12", "a very long note that cannot fit in one short row of the table"], ["Pears", "7", "ok"]]):
+                    for c, txt in enumerate(row):
+                        cell(r, c).fill(txt); cell(r, c).press("Tab"); pg.wait_for_timeout(120)
+            t.step("Type the cells (Tab after each): all 9 are stored as typed, and the cell boxes were not rebuilt under the typing", typecells,
+                   expect=lambda: tb()[0]["cells"][1][2].startswith("a very long note") and tb()[0]["cells"][0] == ["Name", "Qty", "Note"] and tb()[0]["cells"][2] == ["Pears", "7", "ok"], wait=1500)
+            t.step("The long cell is drawn shortened with ... and the stored text is whole", lambda: (snap("slides_table_editor"),),
+                   expect=lambda: "..." in pg.inner_text("#sl-canvas-wrap") and len(tb()[0]["cells"][1][2]) > 40, wait=1200)
+            t.step("Header row off: the flag is gone", lambda: (pg.uncheck("#sl-tbl-hdr"), pg.wait_for_timeout(300)), expect=lambda: "hdr" not in tb()[0], wait=1200)
+            t.step("Add a row: 4 rows and 12 boxes; Undo: back to 3 rows", lambda: (pg.click("#sl-tbl-addrow"), pg.wait_for_timeout(300)), expect=lambda: len(tb()[0]["cells"]) == 4 and pg.locator("#sl-tbl-cells input").count() == 12, wait=1200)
+            t.step("Undo the row", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(300)), expect=lambda: len(tb()[0]["cells"]) == 3 and pg.locator("#sl-tbl-cells input").count() == 9, wait=1200)
+            t.step("Reload: the table is still there with its cells, the item list names it, and the version is 13", lambda: (pg.reload(), pg.wait_for_selector("#sl-add-text", timeout=15000), pg.wait_for_timeout(500)),
+                   expect=lambda: len(tb()) == 1 and tb()[0]["cells"][2][0] == "Pears" and "Table, 3 by 3" in pg.inner_text("#sl-items") and deck()["v"] == 13, wait=1500)
+            t.step("Select the table from the list: the text box is off and the cell editor appears; on a plain text item the cell editor is hidden", lambda: (pg.locator("#sl-items li button").first.click(), pg.wait_for_timeout(300)),
+                   expect=lambda: pg.is_visible("#sl-tbl") and pg.is_disabled("#sl-text") and pg.is_disabled("#sl-bold"), wait=1200)
+            def badstore():
+                raw = pg.evaluate("(k) => localStorage.getItem(k)", key); d = json.loads(raw); d["slides"][0]["elements"][0]["cells"][1] = ["only one"]
+                pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(d)]); pg.reload(); pg.wait_for_selector("#sl-unreadable, #sl-add-text", timeout=15000); pg.wait_for_timeout(500)
+            t.step("A stored table with a short row is refused: the deck is shown as unreadable, not blank, and the stored text is untouched", badstore,
+                   expect=lambda: pg.is_visible("#sl-unreadable") and "only one" in pg.evaluate("(k) => localStorage.getItem(k)", key), wait=1500)
+        run_tour(ctx, "slides_table", body, notes="Headless Chromium 390x844 emulated. A table item in the real Slides page. One run.")
+    g["DRILLS"]["tour_slides_table"] = tour

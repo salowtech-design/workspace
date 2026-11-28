@@ -45,6 +45,15 @@
       g.appendChild(el("text", { x: e.x + e.w / 2, y: e.y + e.h / 2, "text-anchor": "middle", "font-size": Math.max(10, Math.min(22, e.h / 3)), fill: "#333333", "font-family": "sans-serif" }, why));
       return;
     }
+    if (e.type === "table") {
+      var lay = S.tableLayout(e), hc = S.color(d, e), fg = S.THEMES[d.theme].fg;
+      lay.cells.forEach(function (c) {
+        g.appendChild(el("rect", { x: c.x, y: c.y, width: c.w, height: c.h, fill: c.head ? hc : "none", stroke: fg, "stroke-width": 1 }));
+        var ta = { x: c.x + 4, "font-size": e.size, fill: c.head ? S.onFill(hc) : fg, "font-family": "sans-serif" }; if (c.head) ta["font-weight"] = "bold";
+        var t = el("text", ta); c.lines.forEach(function (ln, k) { t.appendChild(el("tspan", { x: c.x + 4, y: c.y + 3 + e.size + k * lay.lh }, ln)); }); g.appendChild(t);
+      });
+      return;
+    }
     var c = S.color(d, e);
     if (e.type === "rect") g.appendChild(el("rect", { x: e.x, y: e.y, width: e.w, height: e.h, fill: c }));
     else if (e.type === "ellipse") g.appendChild(el("ellipse", { cx: e.x + e.w / 2, cy: e.y + e.h / 2, rx: e.w / 2, ry: e.h / 2, fill: c }));
@@ -165,7 +174,7 @@
     });
     $("sl-items-empty").hidden = tgt().length > 0;
     var e = sel(), props = $("sl-props"); props.disabled = !e; $("sl-del-el").disabled = !e; $("sl-dup-el").disabled = !e; [].forEach.call(document.querySelectorAll("[data-align]"), function (b) { b.disabled = !e; }); $("sl-copy-el").disabled = !e || editMaster; $("sl-cut-el").disabled = !e || editMaster; $("sl-paste-el").disabled = !clip || editMaster;
-    var isPic = !!(e && e.type === "image"); ["sl-size", "sl-fill", "sl-bold", "sl-italic", "sl-underline", "sl-align"].forEach(function (id) { $(id).disabled = isPic; });
+    var isPic = !!(e && e.type === "image"), isTb = !!(e && e.type === "table"); ["sl-size", "sl-fill"].forEach(function (id) { $(id).disabled = isPic; }); ["sl-bold", "sl-italic", "sl-underline", "sl-align"].forEach(function (id) { $(id).disabled = isPic || isTb; }); $("sl-text").disabled = isTb; tblDraw(isTb ? e : null);
     $("sl-export-warn").hidden = !deckHashes(d).length;
     $("sl-text-label").textContent = isPic ? "Description (for screen readers, not drawn)" : "Text";
     var pos = e ? tgt().indexOf(e) : -1; $("sl-back").disabled = pos <= 0; $("sl-fwd").disabled = pos < 0 || pos >= tgt().length - 1; $("sl-tofront").disabled = pos < 0 || pos >= tgt().length - 1; $("sl-toback").disabled = pos <= 0;
@@ -221,6 +230,32 @@
   $("sl-align").addEventListener("change", function () { var e = sel(); if (e) apply(eop("updateElement", e.id, { al: this.value }), "Align set to " + this.value + "."); });
   fill.addEventListener("change", function () { var e = sel(); if (e) apply(eop("updateElement", e.id, { fill: fill.value })); });
   ["text", "rect", "ellipse"].forEach(function (t) { $("sl-add-" + t).addEventListener("click", function () { var r = eop("addElement", t); if (!r) { status.textContent = editMaster ? "The master holds up to " + S.MAX_MASTER + " items." : "A slide holds up to " + S.MAX_EL + " items."; return; } selId = r.id; apply(r.deck); }); });
+  $("sl-add-table").addEventListener("click", function () {
+    if (unreadable) return;
+    if (editMaster) { status.textContent = "Tables cannot go on the master. Leave the master to add one to a slide."; return; }
+    var r = parseInt($("sl-tbl-rows").value, 10), c = parseInt($("sl-tbl-cols").value, 10);
+    if (!(r >= 1 && r <= S.MAX_TBL && c >= 1 && c <= S.MAX_TBL)) { status.textContent = "A table has 1 to " + S.MAX_TBL + " rows and 1 to " + S.MAX_TBL + " columns."; return; }
+    var res = S.ops.addTable(H.deck, cur, r, c); if (!res) { status.textContent = "A slide holds up to " + S.MAX_EL + " items."; return; }
+    selId = res.id; apply(res.deck, "Added a table with " + r + " rows and " + c + " columns.");
+  });
+  // The cell editor for the selected table: one box per cell, the header switch, and row and column buttons. Boxes are rebuilt only when the grid shape changes, so typing and Tab are not interrupted.
+  var tblShape = "";
+  function tblAct(act, note) { var e = sel(); if (!e || e.type !== "table") return; apply(S.ops.tableEdit(H.deck, cur, e.id, act), note); }
+  function tblDraw(e) {
+    var box = $("sl-tbl"); box.hidden = !e; if (!e) { tblShape = ""; $("sl-tbl-cells").textContent = ""; return; }
+    var rows = e.cells.length, cols = e.cells[0].length, shape = e.id + ":" + rows + "x" + cols, host = $("sl-tbl-cells");
+    if (shape !== tblShape) {
+      tblShape = shape; host.textContent = "";
+      for (var r = 0; r < rows; r++) { var row = document.createElement("div"); row.className = "slide-tools"; for (var c = 0; c < cols; c++) {
+        var inp = document.createElement("input"); inp.type = "text"; inp.maxLength = S.MAX_CELL; inp.dataset.r = String(r); inp.dataset.c = String(c); inp.setAttribute("aria-label", "Table cell, row " + (r + 1) + ", column " + (c + 1));
+        inp.addEventListener("change", function () { var r2 = +this.dataset.r, c2 = +this.dataset.c, v = this.value; tblAct({ op: "cell", r: r2, c: c2, text: v }, "Cell row " + (r2 + 1) + ", column " + (c2 + 1) + " set."); });
+        row.appendChild(inp); } host.appendChild(row); }
+    }
+    [].forEach.call(host.querySelectorAll("input"), function (inp) { if (document.activeElement !== inp) inp.value = e.cells[+inp.dataset.r][+inp.dataset.c]; });
+    $("sl-tbl-hdr").checked = e.hdr === true; $("sl-tbl-addrow").disabled = rows >= S.MAX_TBL; $("sl-tbl-delrow").disabled = rows <= 1; $("sl-tbl-addcol").disabled = cols >= S.MAX_TBL; $("sl-tbl-delcol").disabled = cols <= 1;
+  }
+  $("sl-tbl-hdr").addEventListener("change", function () { tblAct({ op: "header", on: this.checked }, this.checked ? "Header row on." : "Header row off."); });
+  [["addrow", "addRow", "Row added."], ["delrow", "delRow", "Last row removed."], ["addcol", "addCol", "Column added."], ["delcol", "delCol", "Last column removed."]].forEach(function (b) { $("sl-tbl-" + b[0]).addEventListener("click", function () { tblAct({ op: b[1] }, b[2]); }); });
   $("sl-add-img").addEventListener("click", function () {
     if (unreadable) return;
     if (editMaster) { status.textContent = "Pictures cannot go on the master. Leave the master to add one to a slide."; return; }

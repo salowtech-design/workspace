@@ -10,7 +10,7 @@
   // (the slide's own and the master's, unless hidden) keeps a contrast of at least MIN_CONTRAST against it. Text drawn on a shape sits on the shape, so it is not counted.
   var BGS = [["#ffffff", "White"], ["#f4efe6", "Cream"], ["#e6eef7", "Pale blue"], ["#e7f3e9", "Pale green"], ["#fdf1d6", "Pale yellow"], ["#f6e3df", "Pale rose"], ["#1f2430", "Night"], ["#233a4d", "Deep blue"], ["#2e2a24", "Dark brown"], ["#3a2230", "Plum"]], MIN_CONTRAST = 4.5;
   var BG_HEX = BGS.map(function (b) { return b[0]; });
-  var TYPES = ["text", "rect", "ellipse", "image"], HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
+  var TYPES = ["text", "rect", "ellipse", "image", "table"], MAX_TBL = 8, MAX_CELL = 60, HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
   var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   var ID_RE = /^[A-Za-z0-9_-]{1,40}$/, MAX_SNAPSHOT_BYTES = 5000000;
   var seq = 0;
@@ -37,6 +37,7 @@
   var ALIGNS = ["left", "center", "right"], FX = ["appear", "fade"];
   function isImg(e) { return e.type === "image"; }
   function isU(e) { return e.u === true; }
+  function isTbl(e) { return e.type === "table"; }
   function styled(e) { return e.b === true || e.i === true || has(e, "al"); }
   function fixEl(e, inMaster) {
     if (!e || typeof e !== "object" || TYPES.indexOf(e.type) < 0 || typeof e.id !== "string" || !ID_RE.test(e.id)) return null;
@@ -47,6 +48,18 @@
     if (e.type === "image") {
       if (inMaster || typeof e.img !== "string" || !HASH_RE.test(e.img)) return null;
       o.img = e.img; o.fill = "theme"; o.size = 32; return o;
+    }
+    // A table item holds up to 8 x 8 plain-text cells (each cut at MAX_CELL characters) and an optional header row. Not allowed in the master. Its own text stays empty.
+    if (e.type === "table") {
+      if (inMaster || !Array.isArray(e.cells) || !e.cells.length || e.cells.length > MAX_TBL) return null;
+      var nc = Array.isArray(e.cells[0]) ? e.cells[0].length : 0; if (nc < 1 || nc > MAX_TBL) return null;
+      var rows = [];
+      for (var ri = 0; ri < e.cells.length; ri++) {
+        var rw = e.cells[ri]; if (!Array.isArray(rw) || rw.length !== nc) return null;
+        var rr = []; for (var ci = 0; ci < nc; ci++) { if (typeof rw[ci] !== "string") return null; rr.push(cut(rw[ci].replace(/\s+/g, " "), MAX_CELL)); }
+        rows.push(rr);
+      }
+      o.cells = rows; o.text = ""; if (e.hdr === true) o.hdr = true; return o;
     }
     // Text style. Only set fields are kept, so an unstyled item serialises exactly as before and an unstyled deck stays version 1 to 3.
     if (e.b === true) o.b = true;
@@ -68,7 +81,7 @@
   }
   // returns a clean deck or null; unknown fields are dropped and numbers are clamped
   function validate(d) {
-    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
+    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
     var TRANS = ["none", "fade"], ids = Object.create(null), out = { v: 1, theme: has(THEMES, d.theme) ? d.theme : "light", slides: [] }, masterEls = [], anyHide = false, anyTrans = false, anyTspeed = false, anySpd = false, anyStyle = false, nImg = 0, anyAnim = false, anyAfter = false, anyBg = false, anyLay = false, outLays = null;
     if (has(d, "lays")) {
       var L0 = d.lays; if (!L0 || typeof L0 !== "object" || Array.isArray(L0)) return null; outLays = {};
@@ -142,6 +155,8 @@
     if (anySpd) out.v = 11;
     // Version 12 when a text item is underlined: older code only knows 1 to 11 and refuses 12, so it never drops an underline silently.
     if (out.slides.some(function (s) { return s.elements.some(isU); }) || masterEls.some(isU)) out.v = 12;
+    // Version 13 when a table is used: older code only knows 1 to 12 and refuses 13, so it never drops a table silently.
+    if (out.slides.some(function (s) { return s.elements.some(isTbl); })) out.v = 13;
     return out;
   }
   // how many text fields in a raw (unvalidated) deck are longer than the limits and so will be shortened
@@ -208,7 +223,7 @@
       var n = copy(d), e = { id: uid(), type: "image", x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: w, h: h, fill: "theme", text: typeof alt === "string" ? cut(alt, MAX_TEXT) : "", size: 32, img: hash };
       n.slides[i].elements.push(e); return { deck: normVersion(n), id: e.id };
     },
-    addElement: function (d, i, type) { var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || TYPES.indexOf(type) < 0 || type === "image") return null; var n = copy(d), e = newEl(type); n.slides[i].elements.push(e); return { deck: n, id: e.id }; },
+    addElement: function (d, i, type) { var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || TYPES.indexOf(type) < 0 || type === "image" || type === "table") return null; var n = copy(d), e = newEl(type); n.slides[i].elements.push(e); return { deck: n, id: e.id }; },
     updateElement: function (d, i, id, patch) {
       var s = d.slides[i]; if (!s) return null; var k = -1; s.elements.forEach(function (e, x) { if (e.id === id) k = x; }); if (k < 0) return null;
       var n = copy(d), merged = Object.assign({}, n.slides[i].elements[k]);
@@ -220,6 +235,26 @@
       if (has(patch, "u") && !patch.u) delete merged.u;
       if (has(patch, "al") && patch.al === "default") delete merged.al;
       var fixed = fixEl(merged); if (fixed && has(merged, "ph")) fixed.ph = merged.ph; n.slides[i].elements[k] = fixed; return normVersion(n);
+    },
+    // ---- Tables (deck version 13). Plain text cells, up to 8 x 8, an optional header row. Every change goes through fixEl, so the same limits apply. ----
+    addTable: function (d, i, rows, cols) {
+      var s = d.slides[i]; if (!s || s.elements.length >= MAX_EL || !Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > MAX_TBL || cols > MAX_TBL) return null;
+      var cells = []; for (var r = 0; r < rows; r++) { var row = []; for (var c = 0; c < cols; c++) row.push(""); cells.push(row); }
+      var n = copy(d), e = { id: uid(), type: "table", x: 80, y: 120, w: 800, h: Math.min(360, rows * 56), fill: "theme", text: "", size: 24, cells: cells, hdr: true };
+      var f = fixEl(e); if (!f) return null; n.slides[i].elements.push(f); return { deck: normVersion(n), id: f.id };
+    },
+    // One edit of a table item: set a cell, add or remove a row or column (at the end), or turn the header row on or off. Null when anything is out of range or would pass 8 x 8.
+    tableEdit: function (d, i, id, act) {
+      var s = d.slides[i]; if (!s || !act || typeof act !== "object") return null; var k = -1; s.elements.forEach(function (e, x) { if (e.id === id && isTbl(e)) k = x; });
+      if (k < 0) return null; var n = copy(d), e = n.slides[i].elements[k], rows = e.cells.length, cols = e.cells[0].length;
+      if (act.op === "cell") { if (!Number.isInteger(act.r) || !Number.isInteger(act.c) || act.r < 0 || act.c < 0 || act.r >= rows || act.c >= cols || typeof act.text !== "string") return null; e.cells[act.r][act.c] = act.text; }
+      else if (act.op === "addRow") { if (rows >= MAX_TBL) return null; e.cells.push(e.cells[0].map(function () { return ""; })); }
+      else if (act.op === "delRow") { if (rows <= 1) return null; e.cells.pop(); }
+      else if (act.op === "addCol") { if (cols >= MAX_TBL) return null; e.cells.forEach(function (r) { r.push(""); }); }
+      else if (act.op === "delCol") { if (cols <= 1) return null; e.cells.forEach(function (r) { r.pop(); }); }
+      else if (act.op === "header") { if (typeof act.on !== "boolean") return null; if (act.on) e.hdr = true; else delete e.hdr; }
+      else return null;
+      var f = fixEl(e); if (!f) return null; n.slides[i].elements[k] = f; return normVersion(n);
     },
     // Move one item's box to an edge or the middle of the slide: left, center, right, top, middle or bottom. Only x or y changes (the slide is 960 by 540), through
     // updateElement, so every normal rule applies. Null when the item is already there, for an unknown item or for an unknown mode.
@@ -300,7 +335,7 @@
     var any = n.slides.some(function (s) { return s.hideMaster === true; }), trans = n.slides.some(function (s) { return s.transition === "fade"; }), anim = n.slides.some(function (s) { return s.anim && s.anim.length; }), after = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return x.after === true; }); });
     if (n.master && !n.master.elements.length) delete n.master;
     var sty = n.slides.some(function (s) { return s.elements.some(styled); }) || (n.master && n.master.elements.some(styled));
-    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); n.v = und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
+    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); var tbl = n.slides.some(function (s) { return s.elements.some(isTbl); }); n.v = tbl ? 13 : und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
   }
   function viaMaster(d, fn, adding) {
     var els = d.master ? d.master.elements : [];
@@ -375,7 +410,7 @@
   function describe(deck, i) { return describeEls(deck.slides[i].elements); }
   function describeEls(els) {
     return els.map(function (e, k) {
-      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : "Ellipse";
+      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : e.type === "table" ? "Table, " + e.cells.length + " by " + e.cells[0].length : "Ellipse";
       return (k + 1) + ". " + kind + (e.text ? ": " + cut(e.text, 40) : "");
     });
   }
@@ -514,6 +549,18 @@
     return out;
   }
   function textHeight(lines, size) { return Math.ceil(lines.length * size * 1.2); }
-  var api = { MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
+  // Where each table cell sits and which lines of its text are shown. Shared by the editor, the slide show and the PDF, so all three agree. A cell whose text does not fit
+  // its row shows the lines that fit, with "..." at the end of the last one (the stored text is never cut).
+  function tableLayout(e) {
+    var rows = e.cells.length, cols = e.cells[0].length, cw = e.w / cols, rh = e.h / rows, lh = e.size * 1.2, out = [];
+    var fit = Math.max(1, Math.floor((rh - 6) / lh));
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var head = e.hdr === true && r === 0, lines = wrapLines(e.cells[r][c], e.size, cw - 8, head), cutOff = false;
+      if (lines.length > fit) { lines = lines.slice(0, fit); var last = lines[fit - 1]; lines[fit - 1] = (last.length > 3 ? last.slice(0, -3) : "") + "..."; cutOff = true; }
+      out.push({ r: r, c: c, x: e.x + c * cw, y: e.y + r * rh, w: cw, h: rh, head: head, lines: lines, cut: cutOff });
+    }
+    return { rows: rows, cols: cols, cells: out, lh: lh };
+  }
+  var api = { tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.SalowSlides = api;
 })(typeof self !== "undefined" ? self : this);
