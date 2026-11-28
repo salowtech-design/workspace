@@ -62,6 +62,14 @@ const deckWith = (els, v) => ({ v: v || 13, theme: "light", slides: [{ id: "s1",
     ok("import warning: several cells and a code-point count (emoji counted once)", S.countCut(raw([[L61, L61], ["\u{1F600}".repeat(60), "\u{1F600}".repeat(61)]])) === 3);
     ok("import warning: a malformed table does not crash the counter", S.countCut({ slides: [{ elements: [{ type: "table", cells: [5, [1, null]] }, { type: "table", cells: "x" }] }] }) === 0);
   }
+  { const two = S.validate({ v: 13, theme: "light", slides: [{ id: "s1", notes: "", elements: [tbl({ id: "ta", cells: [["Apple", "b"], ["c", "apple"]] })] }, { id: "s2", notes: "", elements: [tbl({ id: "tb", cells: [["apple", "x"], ["y", "APPLE"]] })] }] });
+    const e0 = S.replaceText(two, "apple", "", false);
+    ok("an empty replacement empties the matching cells, the deck stays valid and keeps its version", e0.deck && e0.count === 4 && JSON.stringify(e0.deck.slides[0].elements[0].cells) === JSON.stringify([["", "b"], ["c", ""]]) && JSON.stringify(e0.deck.slides[1].elements[0].cells) === JSON.stringify([["", "x"], ["y", ""]]) && e0.deck.v === 13 && !e0.invalid);
+    const here = S.replaceText(two, "apple", "pear", false, 1);
+    ok("current-slide-only replace changes slide 2 cells and leaves slide 1 cells exactly as they were", here.deck && here.count === 2 && JSON.stringify(here.deck.slides[1].elements[0].cells) === JSON.stringify([["pear", "x"], ["y", "pear"]]) && JSON.stringify(here.deck.slides[0].elements[0].cells) === JSON.stringify([["Apple", "b"], ["c", "apple"]]));
+    ok("current-slide-only find counts only that slide's cells", S.findText(two, "apple", false, 0).total === 2 && S.findText(two, "apple", false, 1).total === 2 && S.findText(two, "apple", false).total === 4);
+    ok("an over-limit result on the other slide does not block a current-slide replace", (() => { const w = S.validate({ v: 13, theme: "light", slides: [{ id: "s1", notes: "", elements: [tbl({ id: "ta", cells: [["x".repeat(59), "b"]] })] }, { id: "s2", notes: "", elements: [tbl({ id: "tb", cells: [["x", "y"]] })] }] }); const r = S.replaceText(w, "x", "zz", true, 1); return r.deck && r.tooLong.length === 0 && r.deck.slides[1].elements[0].cells[0][0] === "zz" && r.deck.slides[0].elements[0].cells[0][0] === "x".repeat(59); })());
+  }
   // PDF
   const noTbl = await P.build(L, S, deckWith([], 1));
   const pdfBytes = await P.build(L, S, S.validate(clone(good)));
