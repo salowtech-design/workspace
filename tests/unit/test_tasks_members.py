@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.core.models import AuditLog
 from apps.tasks import projects as pj
-from apps.tasks.models import ProjectMember, ProjectTask
+from apps.tasks.models import Project, ProjectMember, ProjectTask
 from tests.unit.test_tasks_projects import _c, _member, _u
 
 
@@ -121,34 +121,66 @@ def test_views_forms_for_lead_and_messages(team):
 # ---- concurrency (TiDB only): the member changes read membership with locking reads under the project lock ----
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("locked", [True, False])
-@pytest.mark.parametrize("kind", ["demote", "remove"])
-def test_race_two_leads_change_each_other_never_leaves_no_lead(monkeypatch, locked, kind):
-    from tests.unit.test_tasks_projects import _need_mysql, _setup_race
+def _forced_interleave(monkeypatch, kind, project_lock, locking_reads):
+    """Two leads change each other. Lead A judges, then stops just before its write until B has finished and committed (or 2 s pass when
+    the project lock keeps B out). B starts only after A has judged. So the order is forced, not left to timing."""
+    import threading
+
     from tests.unit.test_drive_services import _threads
 
-    _need_mysql()
-    _setup_race(monkeypatch, locked, 2)
-    if not locked:
+    a, b = _u("RD-A"), _u("RD-B")
+    p = pj.create_project(a, "P")
+    pj.add_member(a, p, b, "lead")
+    a_ready, b_done, me = threading.Event(), threading.Event(), threading.local()
+    if not project_lock:
+        monkeypatch.setattr(pj, "_lock_project", lambda x: Project.objects.get(pk=x.pk))
+    if not locking_reads:
         monkeypatch.setattr(pj, "_for_update", lambda qs: qs)
-    bad = 0
-    for i in range(2 if locked else 3):
-        a, b = _u(f"RC-A{kind[:1]}{i}{locked}"), _u(f"RC-B{kind[:1]}{i}{locked}")
-        p = pj.create_project(a, "P")
-        pj.add_member(a, p, b, "lead")
-        if kind == "demote":
-            fns = [lambda: pj.set_member_role(a, p, b, "member"), lambda: pj.set_member_role(b, p, a, "member")]
-        else:
-            fns = [lambda: pj.remove_member(a, p, b), lambda: pj.remove_member(b, p, a)]
-        out = _threads(fns)
-        assert all(o == "ok" or o.startswith(("refused", "error:Http404")) for o in out), out
-        if not ProjectMember.objects.filter(project=p, role="lead", removed_at__isnull=True).exists():
-            bad += 1
-    if locked:
-        assert bad == 0
-    else:
-        assert bad == 3, bad  # control: without the project lock and locking reads every round loses its last lead
+
+    def pause():
+        if me.name == "A":
+            a_ready.set()
+            b_done.wait(timeout=2.0)
+
+    monkeypatch.setattr(pj, "_pause", pause)
+    act = (lambda u, v: pj.set_member_role(u, p, v, "member")) if kind == "demote" else (lambda u, v: pj.remove_member(u, p, v))
+
+    def run_a():
+        me.name = "A"
+        act(a, b)
+
+    def run_b():
+        me.name = "B"
+        assert a_ready.wait(timeout=10)
+        try:
+            act(b, a)
+        finally:
+            b_done.set()
+
+    out = _threads([run_a, run_b])
+    leads = ProjectMember.objects.filter(project=p, role="lead", removed_at__isnull=True).count()
+    return out, leads
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["demote", "remove"])
+def test_forced_race_two_leads_with_the_fix_keeps_one_lead(monkeypatch, kind):
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, leads = _forced_interleave(monkeypatch, kind, project_lock=True, locking_reads=True)
+    assert leads == 1, (out, leads)
+    assert out.count("ok") == 1 and all(o == "ok" or o.startswith(("refused", "error:Http404")) for o in out), out
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", ["demote", "remove"])
+def test_forced_race_control_without_project_lock_loses_every_lead(monkeypatch, kind):
+    from tests.unit.test_tasks_projects import _need_mysql
+
+    _need_mysql()
+    out, leads = _forced_interleave(monkeypatch, kind, project_lock=False, locking_reads=False)
+    assert leads == 0 and out == ["ok", "ok"], (out, leads)
 
 
 @pytest.mark.django_db(transaction=True)

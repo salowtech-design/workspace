@@ -32,10 +32,18 @@
     {% if is_lead %}<form method="post" action="{% url 'tasks:project_add' project.public_id %}" class="tasks-inline">{% csrf_token %}<input type="hidden" name="column" value="{{ c.pk }}">
       <input type="text" name="title" maxlength="1024" placeholder="Add a task" required><button class="btn btn-outline btn-small" type="submit">Add</button></form>{% endif %}
   </div>{% endfor %}</div>
+  {% if is_lead %}<h3>Columns</h3>
+  {% for c, _items in columns %}<div class="task-row"><span class="task-title">{{ c.name }}</span>
+    <form method="post" action="{% url 'tasks:column_rename' project.public_id c.pk %}" class="tasks-inline">{% csrf_token %}<input type="text" name="name" maxlength="60" value="{{ c.name }}" aria-label="Column name for {{ c.name }}" required><button class="btn btn-outline btn-small" type="submit">Rename</button></form>
+    {% if not forloop.first %}<form method="post" action="{% url 'tasks:column_move' project.public_id c.pk %}" class="tasks-inline">{% csrf_token %}<input type="hidden" name="direction" value="-1"><button class="btn btn-outline btn-small" type="submit" aria-label="Move column {{ c.name }} left">Left</button></form>{% endif %}
+    {% if not forloop.last %}<form method="post" action="{% url 'tasks:column_move' project.public_id c.pk %}" class="tasks-inline">{% csrf_token %}<input type="hidden" name="direction" value="1"><button class="btn btn-outline btn-small" type="submit" aria-label="Move column {{ c.name }} right">Right</button></form>{% endif %}
+    <form method="post" action="{% url 'tasks:column_delete' project.public_id c.pk %}" class="tasks-inline">{% csrf_token %}<button class="btn btn-outline btn-small" type="submit" aria-label="Delete column {{ c.name }}">Delete</button></form></div>{% endfor %}
+  <form method="post" action="{% url 'tasks:column_add' project.public_id %}" class="tasks-inline">{% csrf_token %}<input type="text" name="name" maxlength="60" placeholder="New column" aria-label="New column name" required><button class="btn btn-outline btn-small" type="submit">Add column</button></form>{% endif %}
   <h3>Milestones</h3>
   {% for ms in milestones %}<div class="task-row"><span class="task-title">{{ ms.name }}</span><span class="task-meta">{% if ms.due_date %}Due {{ ms.due_date|date:"j M Y" }} · {% endif %}{{ ms.in_done }} of {{ ms.total }} in Done</span>
     {% if is_lead %}<form method="post" action="{% url 'tasks:milestone_edit' project.public_id ms.pk %}" class="tasks-inline">{% csrf_token %}
-      <input type="text" name="name" maxlength="120" value="{{ ms.name }}" aria-label="Milestone name for {{ ms.name }}" required><input type="date" name="due" value="{{ ms.due_date|date:'Y-m-d' }}" aria-label="Milestone due date for {{ ms.name }}"><button class="btn btn-outline btn-small" type="submit">Save</button></form>{% endif %}</div>
+      <input type="text" name="name" maxlength="120" value="{{ ms.name }}" aria-label="Milestone name for {{ ms.name }}" required><input type="date" name="due" value="{{ ms.due_date|date:'Y-m-d' }}" aria-label="Milestone due date for {{ ms.name }}"><button class="btn btn-outline btn-small" type="submit">Save</button></form>
+    <form method="post" action="{% url 'tasks:milestone_delete' project.public_id ms.pk %}" class="tasks-inline">{% csrf_token %}<button class="btn btn-outline btn-small" type="submit" aria-label="Delete milestone {{ ms.name }}">Delete</button></form>{% endif %}</div>
   {% empty %}<p class="task-meta">No milestones yet.</p>{% endfor %}
   {% if is_lead %}<form method="post" action="{% url 'tasks:milestone_add' project.public_id %}" class="tasks-inline">{% csrf_token %}
     <input type="text" name="name" maxlength="120" placeholder="New milestone" required><input type="date" name="due"><button class="btn btn-outline btn-small" type="submit">Add milestone</button></form>{% endif %}

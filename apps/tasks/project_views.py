@@ -442,3 +442,54 @@ def member_role(request, project_id):
 
     p, _ = _member_change(request, project_id, go, "Role saved.")
     return redirect("tasks:project", project_id=p.public_id)
+
+
+def _lead_action(request, project_id, fn, ok):
+    p = pj.get_project(request.user, project_id)
+    try:
+        fn(p)
+        messages.success(request, ok)
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    except PermissionDenied:
+        messages.error(request, "Only a project lead can change the project's structure.")
+    return redirect("tasks:project", project_id=p.public_id)
+
+
+def _int(raw):
+    if not re.fullmatch(r"[0-9]{1,18}", raw or ""):
+        raise Http404
+    return int(raw)
+
+
+@login_required
+@require_POST
+def delete_milestone(request, project_id, milestone_id):
+    return _lead_action(request, project_id, lambda p: pj.delete_milestone(request.user, p, milestone_id), "Milestone deleted. Its tasks are kept and no longer linked to it.")
+
+
+@login_required
+@require_POST
+def add_column(request, project_id):
+    return _lead_action(request, project_id, lambda p: pj.add_column(request.user, p, request.POST.get("name", "")), "Column added.")
+
+
+@login_required
+@require_POST
+def rename_column(request, project_id, column_id):
+    return _lead_action(request, project_id, lambda p: pj.rename_column(request.user, p, column_id, request.POST.get("name", "")), "Column renamed.")
+
+
+@login_required
+@require_POST
+def move_column(request, project_id, column_id):
+    d = request.POST.get("direction")
+    if d not in ("-1", "1"):
+        raise Http404
+    return _lead_action(request, project_id, lambda p: pj.move_column(request.user, p, column_id, int(d)), "Column moved.")
+
+
+@login_required
+@require_POST
+def delete_column(request, project_id, column_id):
+    return _lead_action(request, project_id, lambda p: pj.delete_column(request.user, p, column_id), "Column deleted.")

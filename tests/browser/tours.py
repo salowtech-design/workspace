@@ -301,6 +301,7 @@ def register(g):
     register_project_rename(g)
     register_milestone_edit(g)
     register_project_members(g)
+    register_project_structure(g)
     register_subtask_edit(g)
     register_task_reorder(g)
     register_clear_completed(g)
@@ -9368,3 +9369,61 @@ def register_project_members(g):
         run_tour(ctx, "project_members", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. Two real people in two browser contexts; the video records the lead, the second person's pages are checked by step assertions and screenshots. Stages: before access, add, member view, role change both ways, last lead cannot leave, remove and access gone. Not shown: tasks reassigned on removal (unit tests).", unshown=["second person's view is not in the video", "task unassignment"])
 
     g["DRILLS"]["tour_project_members"] = tour
+
+
+def register_project_structure(g):
+    APP = g["APP"]
+
+    def tour(ctx):
+        import concurrent.futures
+        from urllib.parse import urlsplit
+
+        import django
+
+        django.setup()
+
+        def make():
+            from django.conf import settings
+            from django.test import Client
+
+            from apps.accounts.models import CustomUser
+
+            two = CustomUser.objects.get_or_create(
+                employee_id="ST-LIVE-2",
+                defaults={"full_name": "Second Synthetic", "email": "st-live-2@salowtech.com", "email_verified": True,
+                          "role": CustomUser.Role.EMPLOYEE, "status": CustomUser.Status.ACTIVE, "is_active": True})[0]
+            c = Client(HTTP_HOST="app.salowtech.com")
+            c.force_login(two)
+            return c.cookies[settings.SESSION_COOKIE_NAME].value, settings.SESSION_COOKIE_NAME
+
+        with concurrent.futures.ThreadPoolExecutor(1) as ex:
+            cookie, cname = ex.submit(make).result()
+        c2 = ctx.browser.new_context(viewport={"width": 390, "height": 844})
+        c2.add_cookies([{"name": cname, "value": cookie, "domain": urlsplit(APP).hostname, "path": "/"}])
+        pg2 = c2.new_page()
+        shots = os.environ.get("DRILL_VIDEO", "/tmp")
+
+        def body(t, pg):
+            txt = lambda: pg.inner_text("body")  # noqa: E731
+            txt2 = lambda: pg2.inner_text("body")  # noqa: E731
+            seen = {}
+            card = lambda: pg.locator(".task-card:has-text('Check')")  # noqa: E731
+            cols = lambda: pg.eval_on_selector_all(".tasks-col h3", "e=>e.map(x=>x.textContent.trim())")  # noqa: E731
+            pg.goto(APP + "/tasks/projects/")
+            pg.wait_for_timeout(500)
+            t.step("STAGE 1 SET UP: make a project called Launch", lambda: (pg.fill("input[name=name]", "Launch"), pg.click("button:has-text('Add project')")), expect=lambda: pg.inner_text(".tasks-head h2") == "Launch")
+            t.step("STAGE 1 SET UP: add the milestone Alpha", lambda: (pg.fill("form[action$='/milestones/new/'] input[name=name]", "Alpha"), pg.click("button:has-text('Add milestone')")), expect=lambda: "Milestone added." in txt())
+            t.step("STAGE 2 COLUMNS: add the column Review. The board shows To do, Doing, Done, Review", lambda: (pg.fill("input[aria-label='New column name']", "Review"), pg.click("button:has-text('Add column')")), expect=lambda: cols() == ["To do", "Doing", "Done", "Review"] and "Column added." in txt(), wait=1500)
+            t.step("STAGE 2 COLUMNS: move Review left. The order is To do, Doing, Review, Done", lambda: pg.click("button[aria-label='Move column Review left']"), expect=lambda: cols() == ["To do", "Doing", "Review", "Done"], wait=1500)
+            t.step("STAGE 2 COLUMNS: rename Review to QA", lambda: (pg.fill("input[aria-label='Column name for Review']", "QA"), pg.click("form[action$='/rename/']:has(input[aria-label='Column name for Review']) button")), expect=lambda: cols() == ["To do", "Doing", "QA", "Done"], wait=1500)
+            t.step("STAGE 3 GUARD: rename Done to Finished is refused with a message", lambda: (pg.fill("input[aria-label='Column name for Done']", "Finished"), pg.click("form[action$='/rename/']:has(input[aria-label='Column name for Done']) button")), expect=lambda: "keeps its name" in txt() and "Done" in cols(), wait=1500)
+            t.step("STAGE 3 GUARD: add a task to QA, then try to delete QA: refused while it holds a task", lambda: (pg.fill(".tasks-col:has(h3:text-is('QA')) input[name=title]", "Check"), pg.click(".tasks-col:has(h3:text-is('QA')) button:has-text('Add')"), pg.wait_for_timeout(300), pg.click("button[aria-label='Delete column QA']")), expect=lambda: "Move this column" in txt() and "QA" in cols(), wait=1500)
+            t.step("STAGE 3 GUARD: scroll to the Columns section: each column has Rename, Left, Right and Delete", lambda: (pg.locator("h3:text-is('Columns')").scroll_into_view_if_needed(), pg.wait_for_timeout(400), pg.screenshot(path=os.environ.get("DRILL_VIDEO", "/tmp") + "/ps_columns.png")), expect=lambda: pg.locator("button[aria-label='Delete column QA']").is_visible(), wait=1500)
+            t.step("STAGE 3 EMPTY COLUMN: add a column Temp, then delete it (it holds no task). It is gone", lambda: (pg.fill("input[aria-label='New column name']", "Temp"), pg.click("button:has-text('Add column')"), pg.wait_for_timeout(300), pg.click("button[aria-label='Delete column Temp']")), expect=lambda: "Column deleted." in txt() and "Temp" not in cols(), wait=1800)
+            t.step("STAGE 4 MILESTONE: set the task's milestone to Alpha. The card shows Milestone: Alpha", lambda: (pg.select_option(".task-card:has-text('Check') select[aria-label='Milestone']", label="Alpha"), pg.click(".task-card:has-text('Check') form[action$='/milestone/'] button"), pg.wait_for_timeout(300), card().scroll_into_view_if_needed(), card().screenshot(path=shots + "/ps_before.png")), expect=lambda: "Milestone: Alpha" in txt(), wait=1500)
+            t.step("STAGE 4 MILESTONE: delete Alpha. The same task card is still there and its milestone label is gone", lambda: (pg.click("button[aria-label='Delete milestone Alpha']"), pg.wait_for_timeout(300), card().scroll_into_view_if_needed(), card().screenshot(path=shots + "/ps_after.png")), expect=lambda: "Milestone deleted." in txt() and "Milestone: Alpha" not in txt() and card().count() == 1, wait=1800)
+            t.step("STAGE 5 MEMBER VIEW: remember the project page and add ST-LIVE-2 as a member", lambda: (seen.update(url=pg.url), pg.fill("form[action$='/members/add/'] input[name=employee_id]", "ST-LIVE-2"), pg.click("button:has-text('Add member')")), expect=lambda: "Member added." in txt(), wait=1500)
+            t.step("STAGE 5 MEMBER VIEW: the member sees the board and the task but none of the column, milestone or member controls", lambda: (pg2.goto(seen["url"]), pg2.wait_for_timeout(300), pg2.locator("h3:text-is('Members')").scroll_into_view_if_needed(), pg2.screenshot(path=shots + "/ps_member.png")), expect=lambda: "Check" in txt2() and "Columns" not in txt2() and "New column name" not in txt2() and pg2.locator("button[aria-label^='Delete']").count() == 0 and pg2.locator("button:has-text('Add milestone')").count() == 0, wait=1500)
+        run_tour(ctx, "project_structure", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. One synthetic employee leads the project. Stages: add, move and rename a column, the Done column keeps its name, a column with a task cannot be deleted, deleting a milestone keeps its tasks. Not shown: a member's view, delete of an empty column (unit tests).", unshown=["member's view", "empty column delete"])
+
+    g["DRILLS"]["tour_project_structure"] = tour

@@ -432,7 +432,7 @@ def edit_milestone(user, project, milestone_id, name, due=None):
         raise ValidationError("A milestone needs a name of up to 120 characters.")
     if due is not None and not isinstance(due, datetime.date):
         raise ValidationError("Use a date like 2026-12-31.")
-    ms = Milestone.objects.filter(pk=milestone_id, project=p, deleted_at__isnull=True).first()
+    ms = _for_update(Milestone.objects.filter(pk=milestone_id, project=p, deleted_at__isnull=True)).first()
     if ms is None:
         raise Http404
     if (ms.name, ms.due_date) != (name, due):
@@ -443,13 +443,133 @@ def edit_milestone(user, project, milestone_id, name, due=None):
 
 
 @transaction.atomic
+def delete_milestone(user, project, milestone_id):
+    """A lead deletes a milestone (soft: the row stays). Tasks keep everything else; their milestone link is cleared and their version bumped.
+    Returns how many tasks were unlinked."""
+    p = _lock_as_lead(user, project)
+    ms = _for_update(Milestone.objects.filter(pk=milestone_id, project=p, deleted_at__isnull=True)).first()
+    if ms is None:
+        raise Http404
+    now = timezone.now()
+    n = ProjectTask.objects.filter(project=p, milestone=ms).update(
+        milestone=None, version=F("version") + 1, updated_at=now
+    )
+    Milestone.objects.filter(pk=ms.pk).update(deleted_at=now)
+    audit(user, "tasks.milestone.delete", "milestone", ms.pk, project=p.pk, unlinked=n)
+    return n
+
+
+COLUMN_MAX = 12  # build default, not policy
+PROTECTED_COLUMN = "Done"  # progress and overdue views are defined by this name, so it cannot be renamed, removed or reused
+
+
+def _column_name(name):
+    name = (name or "").strip()
+    if not name or len(name) > 60:
+        raise ValidationError("A column needs a name of up to 60 characters.")
+    return name
+
+
+def _name_taken(p, name, exclude_pk=None):
+    low = name.lower()
+    return any(
+        c.name.lower() == low for c in _for_update(Column.objects.filter(project=p)) if c.pk != exclude_pk
+    )
+
+
+def _is_done(name):
+    return name.lower() == PROTECTED_COLUMN.lower()
+
+
+def _renumber(p, ordered):
+    for i, c in enumerate(ordered):
+        if c.position != i:
+            Column.objects.filter(pk=c.pk).update(position=i)
+
+
+@transaction.atomic
+def add_column(user, project, name):
+    p = _lock_as_lead(user, project)
+    name = _column_name(name)
+    cols = list(_for_update(Column.objects.filter(project=p)).order_by("position", "id"))
+    if len(cols) >= COLUMN_MAX:
+        raise ValidationError(f"A project can have up to {COLUMN_MAX} columns.")
+    if _name_taken(p, name):
+        raise ValidationError("This project already has a column with that name.")
+    c = Column.objects.create(project=p, name=name, position=len(cols))
+    audit(user, "tasks.column.add", "column", c.pk, project=p.pk)
+    return c
+
+
+@transaction.atomic
+def rename_column(user, project, column_id, name):
+    p = _lock_as_lead(user, project)
+    c = _for_update(Column.objects.filter(pk=column_id, project=p)).first()
+    if c is None:
+        raise Http404
+    name = _column_name(name)
+    if c.name == name:
+        return c
+    if _is_done(c.name) or _is_done(name):
+        raise ValidationError('The "Done" column keeps its name: progress and overdue use it.')
+    if _name_taken(p, name, c.pk):
+        raise ValidationError("This project already has a column with that name.")
+    Column.objects.filter(pk=c.pk).update(name=name)
+    audit(user, "tasks.column.rename", "column", c.pk, project=p.pk)
+    c.refresh_from_db()
+    return c
+
+
+@transaction.atomic
+def move_column(user, project, column_id, direction):
+    """Swap a column with its neighbour; direction is -1 (left) or 1 (right). At the edge nothing changes."""
+    p = _lock_as_lead(user, project)
+    if direction not in (-1, 1):
+        raise ValidationError("Move a column left or right.")
+    cols = list(_for_update(Column.objects.filter(project=p)).order_by("position", "id"))
+    idx = next((i for i, c in enumerate(cols) if c.pk == column_id), None)
+    if idx is None:
+        raise Http404
+    j = idx + direction
+    if 0 <= j < len(cols):
+        cols[idx], cols[j] = cols[j], cols[idx]
+        _renumber(p, cols)
+        audit(user, "tasks.column.move", "column", column_id, project=p.pk, direction=direction)
+    return cols
+
+
+@transaction.atomic
+def delete_column(user, project, column_id):
+    """Refused while the column holds live tasks, for "Done", and for the last column. Deleted (trashed) tasks in it move to the
+    first remaining column that is not Done (version bumped) so a lead can still restore them. Returns how many trashed tasks moved."""
+    p = _lock_as_lead(user, project)
+    cols = list(_for_update(Column.objects.filter(project=p)).order_by("position", "id"))
+    c = next((x for x in cols if x.pk == column_id), None)
+    if c is None:
+        raise Http404
+    if _is_done(c.name):
+        raise ValidationError('The "Done" column cannot be removed: progress and overdue use it.')
+    if len(cols) <= 1:
+        raise ValidationError("A project needs at least one column.")
+    if list(_for_update(ProjectTask.objects.filter(column=c, deleted_at__isnull=True).values_list("pk", flat=True)[:1])):
+        raise ValidationError("Move this column's tasks to another column first.")
+    rest = [x for x in cols if x.pk != c.pk]
+    target = next((x for x in rest if not _is_done(x.name)), rest[0])  # not Done, so a restored task does not count as finished
+    n = ProjectTask.objects.filter(column=c).update(column=target, version=F("version") + 1)
+    Column.objects.filter(pk=c.pk).delete()
+    _renumber(p, [x for x in cols if x.pk != c.pk])
+    audit(user, "tasks.column.delete", "column", column_id, project=p.pk, trashed_moved=n)
+    return n
+
+
+@transaction.atomic
 def set_milestone(user, task, milestone_id, expected_version=None):
     """Point a task at a milestone of its own project, or clear it (empty id)."""
     p = _lock_as_lead(user, task.project)
     t = _fresh_task(p, task)
     ms = None
     if milestone_id not in (None, ""):
-        ms = Milestone.objects.filter(pk=milestone_id, project=p, deleted_at__isnull=True).first()
+        ms = _for_update(Milestone.objects.filter(pk=milestone_id, project=p, deleted_at__isnull=True)).first()
         if ms is None:
             raise ValidationError("Pick a milestone of this project.")
     if t.milestone_id == getattr(ms, "pk", None):

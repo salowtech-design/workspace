@@ -65,4 +65,9 @@ urlpatterns = [
     path("projects/<uuid:project_id>/members/add/", project_views.add_member, name="member_add"),
     path("projects/<uuid:project_id>/members/remove/", project_views.remove_member, name="member_remove"),
     path("projects/<uuid:project_id>/members/role/", project_views.member_role, name="member_role"),
+    path("projects/<uuid:project_id>/milestones/<int:milestone_id>/delete/", project_views.delete_milestone, name="milestone_delete"),
+    path("projects/<uuid:project_id>/columns/new/", project_views.add_column, name="column_add"),
+    path("projects/<uuid:project_id>/columns/<int:column_id>/rename/", project_views.rename_column, name="column_rename"),
+    path("projects/<uuid:project_id>/columns/<int:column_id>/move/", project_views.move_column, name="column_move"),
+    path("projects/<uuid:project_id>/columns/<int:column_id>/delete/", project_views.delete_column, name="column_delete"),
 ]
