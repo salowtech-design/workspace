@@ -23,6 +23,7 @@ from typing import Any, Optional
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from apps.core.foundation.search import db_upper
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
@@ -1182,7 +1183,7 @@ def admin_iam_dashboard_view(request):  # noqa: C901
     if q_search:
         # Upper() on both sides: icontains is case-sensitive on TiDB's binary collation
         users_qs = users_qs.annotate(_u_emp=_Upper("employee_id"), _u_name=_Upper("full_name")).filter(
-            models.Q(_u_emp__contains=q_search.upper()) | models.Q(_u_name__contains=q_search.upper())
+            models.Q(_u_emp__contains=db_upper(q_search)) | models.Q(_u_name__contains=db_upper(q_search))
         )
 
     # Overview & Telemetry Stats
@@ -1217,7 +1218,7 @@ def admin_iam_dashboard_view(request):  # noqa: C901
     # Section 7 Audit
     audit_qs = AuthEvent.objects.order_by("-time")
     if q_search:
-        audit_qs = audit_qs.annotate(_u_emp=_Upper("employee_id")).filter(_u_emp__contains=q_search.upper())  # filter first: a sliced query cannot be filtered
+        audit_qs = audit_qs.annotate(_u_emp=_Upper("employee_id")).filter(_u_emp__contains=db_upper(q_search))  # filter first: a sliced query cannot be filtered
     audit_events = audit_qs[:60]
 
     # Section 8 People & Teams

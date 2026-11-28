@@ -177,3 +177,19 @@ def test_words_with_characters_python_and_the_database_upper_case_differently_fi
     for q in ("stra\u00dfe", "STRA\u00dfE", "\ufb01sh", "\u1f80lpha", "\u0149word", "STRA\u1e9eE", "stra\u1e9ee"):
         assert any(h[2].lower().startswith(q.lower()[:3]) for h in search_tasks(a, q, 20)), q
     assert [h[2] for h in search_events(a, "fu\u00dfball", 5)] == ["Fu\u00dfball"]
+
+
+@pytest.mark.django_db
+def test_directory_and_feed_filters_find_a_sharp_s_word_with_the_database_upper_case():
+    from apps.directory.selectors import search_directory
+    from apps.posts import services as ps
+    from apps.posts.selectors import list_posts_for_user
+
+    a = _u("SN-Q")
+    CustomUser.objects.filter(pk=a.pk).update(full_name="Gro\u00dfmann Test")
+    a.refresh_from_db()
+    assert [u.employee_id for u in search_directory(a, query="gro\u00dfmann")] == ["SN-Q"]
+    assert [u.employee_id for u in search_directory(a, query="GRO\u00dfMANN")] == ["SN-Q"]
+    ps.create_post(author=a, title="Stra\u00dfe report", content="plain body")
+    got = [p.title for p in list_posts_for_user(a, search="stra\u00dfe")]
+    assert got == ["Stra\u00dfe report"]

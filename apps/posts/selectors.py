@@ -1,6 +1,7 @@
 from typing import Optional
 
 from django.db.models import Q, QuerySet
+from apps.core.foundation.search import db_upper
 from django.db.models.functions import Upper
 
 from apps.accounts.models import CustomUser
@@ -45,7 +46,7 @@ def _apply_post_filters(
     if search:
         search_term = search.strip()
         # Upper() on both sides: icontains is case-sensitive on TiDB's binary collation
-        needle = search_term.upper()
+        needle = db_upper(search_term)
         qs = qs.annotate(
             _u_title=Upper("title"),
             _u_content=Upper("content"),

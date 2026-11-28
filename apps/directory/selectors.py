@@ -1,6 +1,7 @@
 from typing import Optional
 
 from django.db.models import Q, QuerySet
+from apps.core.foundation.search import db_upper
 from django.db.models.functions import Upper
 
 from apps.accounts.models import CustomUser
@@ -49,7 +50,7 @@ def search_directory(
     if query:
         q_clean = query.strip()
         # Upper() on both sides: icontains is case-sensitive on TiDB's binary collation
-        needle = q_clean.upper()
+        needle = db_upper(q_clean)
         qs = qs.annotate(
             _u_emp=Upper("employee_id"), _u_name=Upper("full_name"), _u_mail=Upper("email")
         ).filter(

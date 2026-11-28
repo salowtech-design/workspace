@@ -2,6 +2,7 @@ import uuid
 from typing import Optional
 
 from django.db.models import Q, QuerySet
+from apps.core.foundation.search import db_upper
 from django.db.models.functions import Upper
 
 from apps.accounts.models import CustomUser
@@ -92,7 +93,7 @@ def list_all_certificates(
     if search:
         term = search.strip()
         # Upper() on both sides: icontains is case-sensitive on TiDB's binary collation
-        needle = term.upper()
+        needle = db_upper(term)
         qs = qs.annotate(
             _u_serial=Upper("serial_number"),
             _u_title=Upper("title"),
