@@ -100,17 +100,30 @@ def test_new_profiles_have_no_generated_location_and_the_old_default_is_labelled
     p = EmployeeProfile.objects.create(user=emp)
     assert p.location == ""
     page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
-    assert "Unconfirmed" not in page
+    assert "hasn't been confirmed here" not in page
     EmployeeProfile.objects.filter(user=emp).update(location=OLD_LOCATION_DEFAULT)  # a row written before this change
     page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
-    assert "Unconfirmed: the system filled this in" in page and f'value="{OLD_LOCATION_DEFAULT}"' in page  # shown, not erased
+    assert "This matches the old default location and hasn't been confirmed here." in page and "This location is correct" in page and f'value="{OLD_LOCATION_DEFAULT}"' in page  # shown, not erased
     # someone who saved a different place is never labelled; nobody else's value is touched by a bulk rule
     _c(emp).post(_url(emp), {"location": "Pune"}, follow=True)
     page = _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
-    assert "Unconfirmed" not in page and 'value="Pune"' in page
-    # a saved edit that names the location counts as chosen, even for the same words
+    assert "hasn't been confirmed here" not in page and 'value="Pune"' in page
+    # saving the same words without ticking the box confirms nothing; ticking it does
     EmployeeProfile.objects.filter(user=emp).update(location=OLD_LOCATION_DEFAULT)
-    assert "Unconfirmed" not in _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()
+    AuditLog.objects.filter(action="directory.profile_updated").delete()
+    show = lambda: _c(emp).get(reverse("directory:profile", args=[emp.employee_id])).content.decode()  # noqa: E731
+    assert "hasn't been confirmed here" in show()
+    r = _c(emp).post(_url(emp), {"location": OLD_LOCATION_DEFAULT}, follow=True)
+    assert b"Nothing changed." in r.content and "hasn't been confirmed here" in show()
+    r = _c(emp).post(_url(emp), {"location": OLD_LOCATION_DEFAULT, "confirm_location": "yes"}, follow=True)
+    assert b"Profile saved." in r.content and "hasn't been confirmed here" not in show()
+    assert EmployeeProfile.objects.get(user=emp).location == OLD_LOCATION_DEFAULT  # value kept
+    # an empty location cannot be "confirmed"
+    EmployeeProfile.objects.filter(user=emp).update(location="")
+    assert b"Nothing changed." in _c(emp).post(_url(emp), {"location": "", "confirm_location": "yes"}, follow=True).content
+    # the start date line never says Permanent for a missing date
+    page = show()
+    assert "Permanent" not in page and "Not recorded" in page
 
 
 @pytest.mark.django_db(transaction=True)

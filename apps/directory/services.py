@@ -190,8 +190,9 @@ def update_employee_profile(target_user: CustomUser, data: dict, actor: CustomUs
     return save_employee_profile(target_user, data, actor)[0]
 
 
-def save_employee_profile(target_user: CustomUser, data: dict, actor: CustomUser):
+def save_employee_profile(target_user: CustomUser, data: dict, actor: CustomUser, confirm_location: bool = False):
     """Returns (profile, changed_field_names). Update profile data. Employee can update self; Admin can update any. Only the designation is admin-only.
+    confirm_location records a deliberate "this location is correct" even when the value is unchanged.
     Values are trimmed, limited in length and refuse control characters; a save that changes nothing writes and audits nothing.
     The audit entry names the fields changed, never their values."""
     is_self = actor.id == target_user.id
@@ -217,9 +218,12 @@ def save_employee_profile(target_user: CustomUser, data: dict, actor: CustomUser
         CustomUser.objects.select_for_update().get(pk=target_user.pk)  # the owner row serializes a first save: no duplicate-profile race
         profile, _ = EmployeeProfile.objects.select_for_update().get_or_create(user=target_user)
         changed = [k for k, v in clean.items() if getattr(profile, k) != v]
+        if confirm_location and "location" not in changed and (clean.get("location", profile.location)) and clean.get("location", profile.location) == profile.location:
+            changed.append("location")  # an explicit "this is correct" on an unchanged value: recorded as a save of the location
         if changed:
             for k in changed:
-                setattr(profile, k, clean[k])
+                if k in clean:
+                    setattr(profile, k, clean[k])
             profile.save()
             record_audit_event(
                 event_type="directory.profile_updated",

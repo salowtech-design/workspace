@@ -1045,6 +1045,9 @@ def register_manager_blank(g):
             prior["role"] = CustomUser.objects.get(employee_id="ST-LIVE-1").role
             CustomUser.objects.filter(employee_id="ST-LIVE-1").update(role=CustomUser.Role.ADMIN)
             CustomUser.objects.filter(employee_id="ST-LIVE-3").update(role=CustomUser.Role.MANAGER)
+            from apps.directory.models import OLD_LOCATION_DEFAULT, EmployeeProfile
+
+            EmployeeProfile.objects.update_or_create(user=CustomUser.objects.get(employee_id="ST-LIVE-3"), defaults={"location": OLD_LOCATION_DEFAULT})  # a row written before the default was removed
             from django.conf import settings
             from django.test import Client
 
@@ -1099,6 +1102,10 @@ def register_manager_blank(g):
             mgr.wait_for_timeout(400)
             t.step("MANAGER VIEW: a manager opens that profile. They see the Phone and Emergency Contact values but there is no edit form", lambda: (mgr.locator("text=Emergency Contact").first.scroll_into_view_if_needed(), mgr.screenshot(path=os.path.join(shots, "people_manager_view.png"))), expect=lambda: "Mum 555 0202" in mgr.inner_text("body") and mgr.locator("form.profile-edit").count() == 0, wait=2000)
             t.step("MANAGER VIEW: a manager posting to someone else's edit address is refused and nothing changes", lambda: (mgr.evaluate("async (u) => { const t = document.cookie; await fetch(u, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': (document.cookie.match(/csrftoken=([^;]+)/)||[])[1] || ''}, body: 'phone=hacked'}); }", APP + "/directory/profile/ST-LIVE-2/edit/"), mgr.wait_for_timeout(500), mgr.goto(APP + "/directory/profile/ST-LIVE-2/"), mgr.wait_for_timeout(300)), expect=lambda: "hacked" not in mgr.inner_text("body") and "555 0100" in mgr.inner_text("body"), wait=2500)
+            pg.goto(APP + "/directory/profile/ST-LIVE-3/")
+            pg.wait_for_timeout(400)
+            t.step("OLD DEFAULT LOCATION: an administrator opens a profile whose location matches the old default. The Start Date reads Not recorded. The location says it hasn't been confirmed and offers This location is correct", lambda: (pg.locator("#pf-location").scroll_into_view_if_needed(), pg.evaluate("window.scrollBy(0, -250)"), pg.wait_for_timeout(300), pg.screenshot(path=os.path.join(os.environ.get("DRILL_VIDEO", "/tmp"), "people_old_default.png")), pg.evaluate("window.scrollBy(0, 330)"), pg.wait_for_timeout(300), pg.screenshot(path=os.path.join(os.environ.get("DRILL_VIDEO", "/tmp"), "people_old_default2.png"))), expect=lambda: "hasn't been confirmed here" in txt() and "Not recorded" in txt() and "Permanent" not in txt(), wait=2000)
+            t.step("OLD DEFAULT LOCATION: tick This location is correct and save. The value stays and the note is gone", lambda: (pg.check("input[name=confirm_location]"), pg.click("button:has-text('Save profile')"), pg.wait_for_timeout(500)), expect=lambda: "Profile saved." in txt() and "hasn't been confirmed here" not in txt() and pg.input_value("#pf-location") == "Bangalore, India", wait=2500)
         try:
             run_tour(ctx, "manager_blank", body, notes="Real Django on TiDB (unistore) under uvicorn, headless Chromium 390x844 emulated. Fixtures (ORM, not product features): ST-LIVE-1 is given the Admin role, plus two other people. Two steps: the list has no preselection, and pressing Set manager untouched changes nothing. Not shown: a non-administrator's view (no form, refusal in unit tests), inactive people.", unshown=["a non-administrator's view", "inactive people"])
         finally:

@@ -128,7 +128,7 @@ def edit_profile_view(request, employee_id: str):
         fields.append("designation")
     data = {k: request.POST[k] for k in fields if k in request.POST}
     try:
-        _, changed = services.save_employee_profile(target, data, request.user)
+        _, changed = services.save_employee_profile(target, data, request.user, confirm_location=request.POST.get("confirm_location") == "yes")
         messages.success(request, "Profile saved." if changed else "Nothing changed.")
     except PermissionDenied:
         messages.error(request, "You can edit only your own profile.")
