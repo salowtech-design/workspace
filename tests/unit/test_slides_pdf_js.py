@@ -100,4 +100,4 @@ def test_slides_chart_rows_pass_in_node():
         check=False,
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "71/71 slides chart rows passed" in r.stdout
+    assert "72/72 slides chart rows passed" in r.stdout

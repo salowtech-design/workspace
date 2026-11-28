@@ -97,7 +97,7 @@
               tx(q.label.text, q.label.x, q.label.y, fs, q.label.anchor === "start" ? "start" : "end");
             });
             if (lay.none) tx("No value above zero to draw", lay.cx, lay.cy, fs, "mid");
-            if (lay.note) tx(lay.note.text, lay.note.x, lay.note.y, fs, "mid");
+            if (lay.note) tx(lay.note.text, lay.note.x, lay.note.y, fs, "mid"); if (lay.note) tx(lay.note.pre, lay.note.x, lay.note.preY, fs, "mid");
             return;
           }
           if (e.kind === "area" && lay.area) pg.drawSvgPath("M" + lay.area.map(function (q) { return q[0] + " " + q[1]; }).join(" L") + " Z", { x: 0, y: H, color: fcol, opacity: 0.5, borderWidth: 0 });

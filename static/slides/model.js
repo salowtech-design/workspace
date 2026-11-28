@@ -630,12 +630,12 @@
     var n = e.vals.length, fs = Math.max(4, Math.min(e.size, 40)), pos = [], skipped = 0, sum = 0;
     e.vals.forEach(function (v, i) { if (v > 0) { pos.push(i); sum += v; } else skipped++; });
     var g, noteTxt = skipped ? "Not drawn: " + skipped + (skipped === 1 ? " value that is" : " values that are") + " zero or negative" : "";
-    function geo() { var th = e.title ? fs * 1.4 : 0, nh = noteTxt ? fs * 1.4 : 0, lw = Math.min(e.w * 0.3, 16 * fs * 0.55), top = e.y + th + 4, bottom = e.y + e.h - nh - 4;
+    function geo() { var th = e.title ? fs * 1.4 : 0, nh = noteTxt ? fs * 2.6 : 0, lw = Math.min(e.w * 0.3, 16 * fs * 0.55), top = e.y + th + 4, bottom = e.y + e.h - nh - 4;
       g = { th: th, nh: nh, lw: lw, cx: e.x + e.w / 2, cy: (top + bottom) / 2, r: Math.min(e.w / 2 - lw - 8, (bottom - top) / 2 - fs * 1.3) }; }
     geo(); while (g.r < 20 && fs > 4) { fs -= 1; geo(); }
     var r = Math.max(1, g.r), out = { fs: fs, shrunk: fs < e.size, kind: "pie", title: null, plot: { x: g.cx - r, y: g.cy - r, w: 2 * r, h: 2 * r }, y0: g.cy, lo: 0, hi: 0, bars: [], pts: [], labels: [], ticks: [], cutN: 0, skipped: skipped, none: !pos.length, note: null, slices: [], cx: g.cx, cy: g.cy, r: r };
     var ttl = e.title ? fitText(e.title, fs * 1.2, e.w - 8) : null; if (ttl) { out.title = { text: ttl.text, x: e.x + e.w / 2, y: e.y + 4 + fs * 1.2 }; if (ttl.cut) out.cutN++; }
-    if (noteTxt) { var nt = fitText(noteTxt, fs, e.w - 8); out.note = { text: nt.text, x: e.x + e.w / 2, y: e.y + e.h - 6 }; if (nt.cut) out.cutN++; }
+    if (noteTxt) { var nt = fitText(noteTxt, fs, e.w - 8); var pt = fitText("Percents are shares of the values above zero", fs, e.w - 8); out.note = { text: nt.text, x: e.x + e.w / 2, y: e.y + e.h - 6, pre: pt.text, preY: e.y + e.h - 6 - fs * 1.2 }; if (nt.cut || pt.cut) out.cutN++; }
     var a = 0, pt = function (ang, rad) { return { x: g.cx + rad * Math.sin(ang), y: g.cy - rad * Math.cos(ang) }; };
     pos.forEach(function (i, k) {
       var frac = e.vals[i] / sum, a0 = a, a1 = k === pos.length - 1 ? 2 * Math.PI : a + frac * 2 * Math.PI, full = pos.length === 1; a = a1;

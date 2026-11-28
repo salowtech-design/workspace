@@ -62,7 +62,7 @@
           ctext(q.label.text, q.label.x, q.label.y, cl.fs, q.label.anchor);
         });
         if (cl.none) ctext("No value above zero to draw", cl.cx, cl.cy, cl.fs, "middle");
-        if (cl.note) ctext(cl.note.text, cl.note.x, cl.note.y, cl.fs, "middle");
+        if (cl.note) ctext(cl.note.text, cl.note.x, cl.note.y, cl.fs, "middle"); if (cl.note) ctext(cl.note.pre, cl.note.x, cl.note.preY, cl.fs, "middle");
         return;
       }
       if (e.kind === "area" && cl.area) g.appendChild(el("polygon", { points: cl.area.map(function (q) { return q[0] + "," + q[1]; }).join(" "), fill: bc, "fill-opacity": 0.5, stroke: "none" }));
