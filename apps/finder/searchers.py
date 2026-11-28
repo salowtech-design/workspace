@@ -27,10 +27,16 @@ def _title_rank(name, needle):
     )  # fmt: skip
 
 
-def _shown(title, needle, label):
+def _in(name, needle):
+    """1 when the database itself matched this field (same Upper() as the filter), so labels never depend on Python's
+    different Unicode case rules."""
+    return Case(When(**{name + "__contains": needle}, then=Value(1)), default=Value(0), output_field=IntegerField())
+
+
+def _shown(title, in_title, label):
     """A hit that matched only in a field the title does not show would read as a title without the searched word.
-    Say where it matched. The title is untouched when the title itself matches. Display only: ranking uses the real title."""
-    return title if needle in (title or "").upper() else f"{title} (matched in {label})"
+    Say where it matched, using the database's own match flag. The title is untouched when the title matched."""
+    return title if in_title else f"{title} (matched in {label})"
 
 
 def search_tasks(user, query, limit):
@@ -42,6 +48,7 @@ def search_tasks(user, query, limit):
     # An assignee on someone else's list sees the title only, so a match on notes would reveal text they cannot read.
     mine = (
         Task.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
+        .annotate(_it=_in("_t", needle))
         .filter(deleted_at__isnull=True, task_list__deleted_at__isnull=True)
         .filter(
             Q(_t__contains=needle) & (Q(task_list__owner=user) | Q(assignee=user))
@@ -53,12 +60,13 @@ def search_tasks(user, query, limit):
     )
     found = []
     for t in mine:
-        rk = rank_text(t.title, query) if needle in t.title.upper() else 4
+        rk = rank_text(t.title, query) if t._it else 4
         url = f"/tasks/list/{t.task_list.public_id}/" if t.task_list.owner_id == user.pk else "/tasks/assigned/"
-        found.append((rk, ("task", t, _shown(t.title, needle, "notes"), url)))
+        found.append((rk, ("task", t, _shown(t.title, t._it, "notes"), url)))
     lead_projects = ProjectMember.objects.filter(person=user, removed_at__isnull=True, role=ProjectMember.LEAD).values("project_id")
     proj = (
         ProjectTask.objects.annotate(_t=Upper("title"), _nt=Upper("notes"))
+        .annotate(_it=_in("_t", needle))
         .filter(deleted_at__isnull=True, project__deleted_at__isnull=True)
         .filter(
             Q(_t__contains=needle, project__members__person=user, project__members__removed_at__isnull=True)
@@ -70,8 +78,8 @@ def search_tasks(user, query, limit):
         .order_by("_rk", "-id")[:limit]
     )
     for t in proj:
-        rk = rank_text(t.title, query) if needle in t.title.upper() else 4
-        found.append((rk, ("project_task", t, _shown(t.title, needle, "notes"), f"/tasks/projects/{t.project.public_id}/")))
+        rk = rank_text(t.title, query) if t._it else 4
+        found.append((rk, ("project_task", t, _shown(t.title, t._it, "notes"), f"/tasks/projects/{t.project.public_id}/")))
     named = (
         Project.objects.annotate(_n=Upper("name"))
         .filter(_n__contains=needle, deleted_at__isnull=True)
@@ -94,14 +102,14 @@ def search_events(user, query, limit):
     # Organizers and guests (the same people the event page opens for) can read location and description there.
     rows = (
         Event.objects.annotate(_t=Upper("title"), _lc=Upper("location"), _ds=Upper("description"))
+        .annotate(_it=_in("_t", needle), _il=_in("_lc", needle))
         .filter(Q(_t__contains=needle) | Q(_lc__contains=needle) | Q(_ds__contains=needle), status=Event.CONFIRMED)
         .filter(Q(organizer=user) | Q(pk__in=Guest.objects.filter(person=user).values("event_id")))
         .annotate(_rk=_title_rank("_t", needle))
         .order_by("_rk", "-start_utc")[:limit]
     )
     for e in rows:
-        label = "location" if needle in (e.location or "").upper() else "description"
-        yield ("event", e, _shown(e.title, needle, label), f"/calendar/event/{e.public_id}/")
+        yield ("event", e, _shown(e.title, e._it, "location" if e._il else "description"), f"/calendar/event/{e.public_id}/")
 
 
 def search_people(user, query, limit):

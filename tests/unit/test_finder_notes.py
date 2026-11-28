@@ -134,3 +134,18 @@ def test_deleted_task_notes_are_not_found():
     assert "Gone soon" in _body(a, "wombat")
     ts.delete_task(a, t)
     assert "Gone soon" not in _body(a, "wombat")
+
+
+@pytest.mark.django_db
+def test_label_follows_the_database_match_not_python_case_rules():
+    """The suffix comes from the database's own match flag. A title the database matched keeps a plain title even when
+    Python's upper() would treat the characters differently (dotless i, sharp s), and an assignee never gets a notes label."""
+    from apps.finder.searchers import search_tasks
+
+    a, b = _u("SN-N"), _u("SN-O")
+    t = ts.create_task(a, ts.create_list(a, "Mine"), "Stra\u00dfe plan", notes="x")
+    ts.assign(a, t, b)
+    for q in ("stra\u00dfe", "STRA\u00dfE", "Stra\u00dfe plan"):
+        assert [h[2] for h in search_tasks(b, q, 5)] == ["Stra\u00dfe plan"], q
+        assert [h[2] for h in search_tasks(a, q, 5)] == ["Stra\u00dfe plan"], q
+    assert list(search_tasks(b, "strasse", 5)) == [] and list(search_tasks(a, "strasse", 5)) == []  # no cross-claim from Python uppercasing
