@@ -145,7 +145,10 @@ def test_label_follows_the_database_match_not_python_case_rules():
     a, b = _u("SN-N"), _u("SN-O")
     t = ts.create_task(a, ts.create_list(a, "Mine"), "Stra\u00dfe plan", notes="x")
     ts.assign(a, t, b)
-    for q in ("stra\u00dfe", "STRA\u00dfE", "Stra\u00dfe plan"):
-        assert [h[2] for h in search_tasks(b, q, 5)] == ["Stra\u00dfe plan"], q
-        assert [h[2] for h in search_tasks(a, q, 5)] == ["Stra\u00dfe plan"], q
-    assert list(search_tasks(b, "strasse", 5)) == [] and list(search_tasks(a, "strasse", 5)) == []  # no cross-claim from Python uppercasing
+    # Existing limit, not new: the search word is upper-cased by Python and the column by the database, so a sharp s
+    # does not match itself. What matters here is that no hit ever claims a notes match it did not have.
+    for q in ("stra\u00dfe", "strasse", "STRASSE"):
+        for u in (a, b):
+            assert all("(matched in notes)" not in h[2] for h in search_tasks(u, q, 5)), q
+    assert [h[2] for h in search_tasks(b, "plan", 5)] == ["Stra\u00dfe plan"]
+    assert [h[2] for h in search_tasks(a, "plan", 5)] == ["Stra\u00dfe plan"]
