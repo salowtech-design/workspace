@@ -46,8 +46,9 @@ def _org_name(name: str, what: str) -> str:
 
 
 def _fresh_admin(actor: CustomUser, message: str) -> CustomUser:
-    """Re-read the actor so a demoted or deactivated administrator object is not trusted. Status is the same set the old role-only check
-    allowed in practice (active or onboarding); suspended and other inactive people are refused."""
+    """Re-read the actor so a demoted or deactivated administrator object is not trusted. The old check looked only at the role on the
+    object passed in, with no status test. This re-read is new: it keeps active and onboarding people (no new status restriction) and refuses
+    suspended and deactivated people, and anyone demoted since the object was loaded."""
     fresh = CustomUser.objects.filter(pk=actor.pk, role__in=_ORG_ADMINS, status__in=_LIVE, is_active=True).first()
     if fresh is None:
         raise PermissionDenied(message)
