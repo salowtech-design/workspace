@@ -168,37 +168,49 @@ def assign_reporting_manager(
         return rel
 
 
+PROFILE_LIMITS = {"phone": 32, "emergency_contact": 255, "bio": 500, "location": 128, "designation": 128}
+_PROFILE_LABELS = {"phone": "Phone", "emergency_contact": "Emergency contact", "bio": "Bio", "location": "Location", "designation": "Designation"}
+
+
 def update_employee_profile(
     target_user: CustomUser, data: dict, actor: CustomUser
 ) -> EmployeeProfile:
-    """Update profile data. Employee can update self; Admin can update any."""
+    """Update profile data. Employee can update self; Admin can update any. Only the designation is admin-only.
+    Values are trimmed, limited in length and refuse control characters; a save that changes nothing writes and audits nothing.
+    The audit entry names the fields changed, never their values."""
     is_self = actor.id == target_user.id
     is_admin = actor.role in (CustomUser.Role.SUPER_ADMIN, CustomUser.Role.ADMIN)
 
     if not (is_self or is_admin):
         raise PermissionDenied("Unauthorized to modify this profile.")
+    if "designation" in data and not is_admin:
+        raise PermissionDenied("Only administrators can change a designation.")
 
-    profile, _ = EmployeeProfile.objects.get_or_create(user=target_user)
+    clean = {}
+    for key, raw in data.items():
+        if key not in PROFILE_LIMITS:
+            raise ValidationError("That field cannot be edited.")
+        val = (raw or "").strip()
+        if len(val) > PROFILE_LIMITS[key]:
+            raise ValidationError(f"{_PROFILE_LABELS[key]} can be up to {PROFILE_LIMITS[key]} characters.")
+        if any(ord(ch) < 32 and ch not in "\n" or ord(ch) == 127 for ch in val) or (key != "bio" and "\n" in val):
+            raise ValidationError(f"{_PROFILE_LABELS[key]} has characters that are not allowed.")
+        clean[key] = val
 
-    if "phone" in data:
-        profile.phone = data["phone"].strip()
-    if "emergency_contact" in data:
-        profile.emergency_contact = data["emergency_contact"].strip()
-    if "bio" in data:
-        profile.bio = data["bio"].strip()
-    if "location" in data:
-        profile.location = data["location"].strip()
-    if is_admin and "designation" in data:
-        profile.designation = data["designation"].strip()
-
-    profile.save()
-    record_audit_event(
-        event_type="directory.profile_updated",
-        actor=actor,
-        target_entity="EmployeeProfile",
-        target_id=target_user.employee_id,
-        details={"updated_fields": list(data.keys())},
-    )
+    with transaction.atomic():
+        profile, _ = EmployeeProfile.objects.select_for_update().get_or_create(user=target_user)
+        changed = [k for k, v in clean.items() if getattr(profile, k) != v]
+        if changed:
+            for k in changed:
+                setattr(profile, k, clean[k])
+            profile.save()
+            record_audit_event(
+                event_type="directory.profile_updated",
+                actor=actor,
+                target_entity="EmployeeProfile",
+                target_id=target_user.employee_id,
+                details={"updated_fields": changed},
+            )
     return profile
 
 
