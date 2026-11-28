@@ -58,6 +58,16 @@ urlpatterns = [
         name="project_comments",
     ),
     path(
+        "projects/task/<uuid:task_id>/comments/<int:comment_id>/edit/",
+        project_views.edit_task_comment,
+        name="project_comment_edit",
+    ),
+    path(
+        "projects/task/<uuid:task_id>/comments/<int:comment_id>/delete/",
+        project_views.delete_task_comment,
+        name="project_comment_delete",
+    ),
+    path(
         "projects/task/<uuid:task_id>/assign/",
         project_views.assign_project_task,
         name="project_assign",

@@ -333,6 +333,32 @@ def task_comments(request, task_id):
 
 @login_required
 @require_POST
+def edit_task_comment(request, task_id, comment_id):
+    t = pj.get_task(request.user, task_id)
+    sent = request.POST.get("body", "")[:4000]
+    if throttled(request.user, "tasks-comment", COMMENT_LIMIT):
+        messages.error(request, "Too many comment changes in a minute. Wait and try again.")
+        return _comment_page(request, t, status=429)
+    try:
+        pj.edit_comment(request.user, t, comment_id, request.POST.get("body", ""))
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+        return _comment_page(request, t, status=400)
+    messages.success(request, "Comment saved.")
+    return redirect(reverse("tasks:project_comments", args=[t.public_id]))
+
+
+@login_required
+@require_POST
+def delete_task_comment(request, task_id, comment_id):
+    t = pj.get_task(request.user, task_id)
+    pj.delete_comment(request.user, t, comment_id)
+    messages.success(request, "Comment deleted.")
+    return redirect(reverse("tasks:project_comments", args=[t.public_id]))
+
+
+@login_required
+@require_POST
 def assign_project_task(request, task_id):
     """A lead sets or clears the assignee. Only current members can be picked (the service
     checks); nobody is notified."""

@@ -151,8 +151,9 @@ COMMENT_MAX = 2000  # build default, not policy
 
 
 class TaskComment(models.Model):
-    """A plain-text note on a project task. Add and read only: editing, deleting and keeping
-    comments are unselected policy, so none are built."""
+    """A plain-text note on a project task. Its author may edit or delete it (a delete removes the
+    row). Lead moderation of other people's comments and any retention of deleted text are
+    unselected policy, so neither is built."""
 
     task = models.ForeignKey(ProjectTask, on_delete=models.PROTECT, related_name="comments")
     author = models.ForeignKey(
@@ -160,6 +161,7 @@ class TaskComment(models.Model):
     )
     body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["created_at", "id"]

@@ -675,7 +675,7 @@ def test_comment_throttle_keeps_typed_text_and_returns_429(monkeypatch):
     assert ca.post(url, {"body": "two"}).status_code == 302
     r = ca.post(url, {"body": "three, typed and must survive"})
     assert r.status_code == 429
-    assert "three, typed and must survive" in r.content.decode().split("<textarea")[1]
+    assert "three, typed and must survive" in r.content.decode().split("<textarea")[-1]
     assert TaskComment.objects.count() == 2
 
 
@@ -1119,3 +1119,41 @@ def test_assigned_page_deleted_filter_and_membership_filter_each_discriminate(mo
     assert "Ctl removed" in _c(m).get(reverse("tasks:assigned")).content.decode()  # control shows it
     monkeypatch.setattr(pj, "assigned_in_projects", real)
     assert "Ctl removed" not in _c(m).get(reverse("tasks:assigned")).content.decode()
+
+
+@pytest.mark.django_db
+def test_comment_author_edits_and_deletes_own_only_others_and_leads_get_404():
+    from apps.tasks.models import TaskComment
+
+    a, b = _u("CE-A"), _u("CE-B")
+    p, t = _ptask(a)
+    pj.add_member(a, p, b)
+    url = reverse("tasks:project_comments", args=[t.public_id])
+    ca, cb = _c(a), _c(b)
+    cb.post(url, {"body": "mine"})
+    c = TaskComment.objects.get()
+    ed = reverse("tasks:project_comment_edit", args=[t.public_id, c.pk])
+    de = reverse("tasks:project_comment_delete", args=[t.public_id, c.pk])
+    # the lead is not the author: 404, nothing changes (no lead moderation is built)
+    assert ca.post(ed, {"body": "hacked"}).status_code == 404
+    assert ca.post(de).status_code == 404
+    c.refresh_from_db()
+    assert c.body == "mine" and c.edited_at is None
+    # author edits: trimmed, marked edited; blank and over-long refused
+    assert cb.post(ed, {"body": "  fixed  "}).status_code == 302
+    c.refresh_from_db()
+    assert c.body == "fixed" and c.edited_at is not None
+    assert cb.post(ed, {"body": "   "}).status_code == 400
+    assert cb.post(ed, {"body": "x" * 2001}).status_code == 400
+    assert "(edited)" in cb.get(url).content.decode()
+    # the author sees the controls, the lead does not
+    assert "Edit or delete" in cb.get(url).content.decode()
+    assert "Edit or delete" not in ca.get(url).content.decode()
+    # removed member can no longer edit or delete
+    pj.remove_member(a, p, b)
+    assert cb.post(ed, {"body": "late"}).status_code == 404
+    assert cb.post(de).status_code == 404
+    pj.add_member(a, p, b)
+    assert cb.post(de).status_code == 302
+    assert TaskComment.objects.count() == 0
+    assert cb.get(url).status_code == 200

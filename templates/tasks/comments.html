@@ -7,10 +7,13 @@
   {% include "tasks/_nav.html" %}
   <p><a href="{% url 'tasks:project' project.public_id %}">&larr; {{ project.name }}</a></p>
   <h3>{{ task.title }}</h3>
-  <p class="task-meta">Everyone listed as a member of this project can read and post here. Comments cannot be edited or deleted yet. Nobody is notified.</p>
+  <p class="task-meta">Everyone listed as a member of this project can read and post here. You can edit or delete only your own comments; a project lead cannot remove other people's. Nobody is notified.</p>
   {% if paged %}<p><a href="{% url 'tasks:project_comments' task.public_id %}">Newest comments</a></p>{% endif %}
   {% if older %}<p><a href="{% url 'tasks:project_comments' task.public_id %}?before={{ older }}">Older comments</a></p>{% endif %}
-  {% for c in comments %}<div class="task-row comment"><span class="task-title">{{ c.author.full_name }}</span><span class="task-meta">{{ c.created_at|date:"j M Y, H:i" }}</span><p class="comment-body">{{ c.body }}</p></div>
+  {% for c in comments %}<div class="task-row comment"><span class="task-title">{{ c.author.full_name }}</span><span class="task-meta">{{ c.created_at|date:"j M Y, H:i" }}</span>{% if c.edited_at %}<span class="task-meta">(edited)</span>{% endif %}<p class="comment-body">{{ c.body }}</p>
+    {% if c.author_id == request.user.id %}<details><summary class="task-meta">Edit or delete</summary>
+      <form method="post" action="{% url 'tasks:project_comment_edit' task.public_id c.pk %}">{% csrf_token %}<textarea name="body" rows="3" maxlength="2000" required>{{ c.body }}</textarea> <button class="btn btn-outline btn-small" type="submit">Save</button></form>
+      <form method="post" action="{% url 'tasks:project_comment_delete' task.public_id c.pk %}">{% csrf_token %}<button class="btn btn-outline btn-small" type="submit">Delete</button></form></details>{% endif %}</div>
   {% empty %}<p class="task-meta">No comments yet.</p>{% endfor %}
   <form method="post" action="{% url 'tasks:project_comments' task.public_id %}" class="comment-form">{% csrf_token %}
     <label for="cbody" class="task-meta">Add a comment</label>

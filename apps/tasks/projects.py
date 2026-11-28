@@ -648,3 +648,46 @@ def add_comment(user, task, body):
     c = TaskComment.objects.create(task=task, author=user, body=body)
     audit(user, "tasks.project.comment", "project_task", task.pk, comment=c.pk)
     return c
+
+
+def _own_comment(user, task, comment_id):
+    """Lock project, task and comment, then judge on fresh rows. Only the author, and only while
+    still a member who can see the task; anyone else gets a 404 (no oracle)."""
+    from apps.tasks.models import TaskComment
+
+    project = _lock_project(task.project)
+    task = ProjectTask.objects.select_for_update().get(pk=task.pk)
+    if task.deleted_at is not None or not can_view(user, project):
+        raise Http404
+    c = TaskComment.objects.select_for_update().filter(pk=comment_id, task=task, author=user).first()
+    if c is None:
+        raise Http404
+    return task, c
+
+
+@transaction.atomic
+def edit_comment(user, task, comment_id, body):
+    from django.utils import timezone
+
+    from apps.tasks.models import COMMENT_MAX
+
+    body = (body or "").strip()
+    if not body:
+        raise ValidationError("Write something before saving.")
+    if len(body) > COMMENT_MAX:
+        raise ValidationError(f"Comments can be up to {COMMENT_MAX} characters.")
+    task, c = _own_comment(user, task, comment_id)
+    if body != c.body:
+        c.body = body
+        c.edited_at = timezone.now()
+        c.save(update_fields=["body", "edited_at"])
+        audit(user, "tasks.project.comment_edit", "project_task", task.pk, comment=c.pk)
+    return c
+
+
+@transaction.atomic
+def delete_comment(user, task, comment_id):
+    task, c = _own_comment(user, task, comment_id)
+    cid = c.pk
+    c.delete()
+    audit(user, "tasks.project.comment_delete", "project_task", task.pk, comment=cid)
