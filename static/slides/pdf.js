@@ -83,11 +83,24 @@
         function drawChart(pg, e, si) {
           var lay = S.chartLayout(e), tcol = rgbOf(L, S.onFill(S.bgOf(deck, si))), fcol = rgbOf(L, S.color(deck, e)), fs = lay.fs, P = lay.plot;
           function tx(t, x, y, size, anchor) { var w = font.widthOfTextAtSize(t, size); pg.drawText(t, { x: anchor === "mid" ? x - w / 2 : anchor === "end" ? x - w : x, y: H - y, size: size, font: font, color: tcol }); }
-          pg.drawLine({ start: { x: P.x, y: H - P.y }, end: { x: P.x, y: H - (P.y + P.h) }, thickness: 1, color: tcol });
-          pg.drawLine({ start: { x: P.x, y: H - lay.y0 }, end: { x: P.x + P.w, y: H - lay.y0 }, thickness: 1, color: tcol });
+          if (e.kind !== "pie") {
+            pg.drawLine({ start: { x: P.x, y: H - P.y }, end: { x: P.x, y: H - (P.y + P.h) }, thickness: 1, color: tcol });
+            pg.drawLine({ start: { x: P.x, y: H - lay.y0 }, end: { x: P.x + P.w, y: H - lay.y0 }, thickness: 1, color: tcol });
+          }
           lay.ticks.forEach(function (t) { tx(t.text, P.x - 4, t.y + fs * 0.3, fs, "end"); });
           if (lay.title) tx(lay.title.text, lay.title.x, lay.title.y, fs * 1.2, "mid");
           lay.labels.forEach(function (l) { tx(l.text, l.x, l.y, fs, "mid"); });
+          if (e.kind === "pie") {
+            lay.slices.forEach(function (q) {
+              var pc = rgbOf(L, q.color);
+              if (q.full) pg.drawCircle({ x: lay.cx, y: H - lay.cy, size: lay.r, color: pc, borderColor: tcol, borderWidth: 1 }); else pg.drawSvgPath(q.d, { x: 0, y: H, color: pc, borderColor: tcol, borderWidth: 1 });
+              tx(q.label.text, q.label.x, q.label.y, fs, q.label.anchor === "start" ? "start" : "end");
+            });
+            if (lay.none) tx("No value above zero to draw", lay.cx, lay.cy, fs, "mid");
+            if (lay.note) tx(lay.note.text, lay.note.x, lay.note.y, fs, "mid");
+            return;
+          }
+          if (e.kind === "area" && lay.area) pg.drawSvgPath("M" + lay.area.map(function (q) { return q[0] + " " + q[1]; }).join(" L") + " Z", { x: 0, y: H, color: fcol, opacity: 0.5, borderWidth: 0 });
           if (e.kind === "bar") lay.bars.forEach(function (b) { if (b.h > 0) pg.drawRectangle({ x: b.x, y: H - b.y - b.h, width: b.w, height: b.h, color: fcol, borderColor: tcol, borderWidth: 1 }); });
           else {
             // The line is drawn twice, a wider one in the text colour under the item colour, so it stays visible on any slide background.

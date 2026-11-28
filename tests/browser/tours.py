@@ -9275,6 +9275,20 @@ def register_slides_chart(g):
             t.step("Undo the replace", lambda: (pg.click("#sl-undo"), pg.wait_for_timeout(400)), expect=lambda: ch()[0]["title"] == "Mixed sign figures", wait=1200)
             t.step("Find does not match a number: find '3.25' gives no matches", lambda: (pg.fill("#sl-find-q", "3.25"), pg.click("#sl-find-go"), pg.wait_for_timeout(200)),
                    expect=lambda: "No matches" in pg.inner_text("#sl-find-status") or "0 match" in pg.inner_text("#sl-find-status"), wait=1200)
+            t.step("Kind to pie with a negative and a zero in the data (-5.5 and 0): stored kind pie, deck version 15, the stage draws 2 slices and says on the slide that 2 values are not drawn, the panel says the same", lambda: (pg.select_option("#sl-chart-kind", "pie"), pg.wait_for_timeout(400)),
+                   expect=lambda: ch()[0]["kind"] == "pie" and deck()["v"] == 15 and pg.locator("#sl-canvas-wrap svg path[data-slice]").count() + pg.locator("#sl-canvas-wrap svg path[stroke]").count() >= 2 and "Not drawn: 2 values that are zero or negative" in svgtext() and "12" not in pg.inner_text("#sl-chart-note") and "not drawn in the pie" in pg.inner_text("#sl-chart-note") and "Jan" in svgtext() and "%" in svgtext() and "Feb: -5.5" in pg.inner_text("#sl-chart-list"), wait=1500)
+            def presentpie():
+                pg.click("#sl-present"); pg.wait_for_timeout(500)
+                out = os.environ.get("DRILL_VIDEO", "") or "/tmp"
+                pg.evaluate("() => { const c = document.getElementById('__cap'); if (c) c.style.display = 'none'; const d = document.getElementById('__dot'); if (d) d.style.display = 'none'; }")
+                pg.locator("#sl-show").screenshot(path=os.path.join(out, "slides_pie_present.png"))
+            t.step("Present on the Night slide shows the pie with its percent labels and the Not drawn footnote in the light colour; frames saved", lambda: (snapfull("slides_pie_night390"), presentpie()),
+                   expect=lambda: pg.locator("#sl-show").evaluate("e=>e.open") and "Not drawn: 2 values that are zero or negative" in pg.inner_text("#sl-show-canvas") and "%" in pg.inner_text("#sl-show-canvas") and pg.evaluate("() => { const ts = [...document.querySelectorAll('#sl-show-canvas svg text')]; return ts.length > 2 && ts.every((t) => t.getAttribute('fill') === '#ffffff'); }"), wait=1800)
+            t.step("Leave Present", lambda: (pg.keyboard.press("Escape"), pg.wait_for_timeout(300)), expect=lambda: not pg.locator("#sl-show").evaluate("e=>e.open"), wait=1200)
+            t.step("Kind to area: stored area, version 15, the stage draws a filled polygon and the line, no footnote", lambda: (pg.select_option("#sl-chart-kind", "area"), pg.wait_for_timeout(400), snapfull("slides_area_night390")),
+                   expect=lambda: ch()[0]["kind"] == "area" and deck()["v"] == 15 and pg.locator("#sl-canvas-wrap svg polygon").count() == 1 and "Not drawn" not in svgtext(), wait=1500)
+            t.step("Back to line: version 14 again", lambda: (pg.select_option("#sl-chart-kind", "line"), pg.wait_for_timeout(400)),
+                   expect=lambda: ch()[0]["kind"] == "line" and deck()["v"] == 14, wait=1500)
             t.step("Reload: the chart is still there, the item list names it, version 14", lambda: (pg.reload(), pg.wait_for_selector("#sl-add-text", timeout=15000), pg.wait_for_timeout(500)),
                    expect=lambda: len(ch()) == 1 and ch()[0]["vals"] == [12, -5.5, 0, 3.25] and "Line chart, 4 values" in pg.inner_text("#sl-items") and deck()["v"] == 14, wait=1500)
             def badstore():

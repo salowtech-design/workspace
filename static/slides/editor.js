@@ -49,11 +49,23 @@
       var cl = S.chartLayout(e), tc = S.onFill(S.bgOf(d, si)), P = cl.plot, bc = S.color(d, e);
       g.setAttribute("role", "img"); g.setAttribute("aria-label", S.chartSummary(e)); g.appendChild(el("desc", {}, S.chartSummary(e)));
       function ctext(t, x, y, size, anchor) { g.appendChild(el("text", { x: x, y: y, "font-size": size, fill: tc, "font-family": "sans-serif", "text-anchor": anchor }, t)); }
-      g.appendChild(el("line", { x1: P.x, y1: P.y, x2: P.x, y2: P.y + P.h, stroke: tc, "stroke-width": 1 }));
-      g.appendChild(el("line", { x1: P.x, y1: cl.y0, x2: P.x + P.w, y2: cl.y0, stroke: tc, "stroke-width": 1 }));
+      if (e.kind !== "pie") {
+        g.appendChild(el("line", { x1: P.x, y1: P.y, x2: P.x, y2: P.y + P.h, stroke: tc, "stroke-width": 1 }));
+        g.appendChild(el("line", { x1: P.x, y1: cl.y0, x2: P.x + P.w, y2: cl.y0, stroke: tc, "stroke-width": 1 }));
+      }
       cl.ticks.forEach(function (t) { ctext(t.text, P.x - 4, t.y + cl.fs * 0.3, cl.fs, "end"); });
       if (cl.title) ctext(cl.title.text, cl.title.x, cl.title.y, cl.fs * 1.2, "middle");
       cl.labels.forEach(function (l) { ctext(l.text, l.x, l.y, cl.fs, "middle"); });
+      if (e.kind === "pie") {
+        cl.slices.forEach(function (q) {
+          if (q.full) g.appendChild(el("circle", { cx: cl.cx, cy: cl.cy, r: cl.r, fill: q.color, stroke: tc, "stroke-width": 1 })); else g.appendChild(el("path", { d: q.d, fill: q.color, stroke: tc, "stroke-width": 1, "stroke-linejoin": "round" }));
+          ctext(q.label.text, q.label.x, q.label.y, cl.fs, q.label.anchor);
+        });
+        if (cl.none) ctext("No value above zero to draw", cl.cx, cl.cy, cl.fs, "middle");
+        if (cl.note) ctext(cl.note.text, cl.note.x, cl.note.y, cl.fs, "middle");
+        return;
+      }
+      if (e.kind === "area" && cl.area) g.appendChild(el("polygon", { points: cl.area.map(function (q) { return q[0] + "," + q[1]; }).join(" "), fill: bc, "fill-opacity": 0.5, stroke: "none" }));
       if (e.kind === "bar") cl.bars.forEach(function (b) { if (b.h > 0) g.appendChild(el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: bc, stroke: tc, "stroke-width": 1 })); });
       else {
         if (cl.pts.length > 1) { var pts = cl.pts.map(function (q) { return q.x + "," + q.y; }).join(" "); g.appendChild(el("polyline", { points: pts, fill: "none", stroke: tc, "stroke-width": 4, "stroke-linejoin": "round" })); g.appendChild(el("polyline", { points: pts, fill: "none", stroke: bc, "stroke-width": 2, "stroke-linejoin": "round" })); }
@@ -283,7 +295,7 @@
     if (document.activeElement !== $("sl-chart-title") || !$("sl-chart-title").dataset.dirty) $("sl-chart-title").value = e.title;
     $("sl-chart-kind").value = e.kind; $("sl-chart-addpt").disabled = n >= S.MAX_PTS; $("sl-chart-delpt").disabled = n <= 1;
     var lst = $("sl-chart-list"); lst.textContent = ""; e.cats.forEach(function (c, i) { var li = document.createElement("li"); li.textContent = (c || "(no label)") + ": " + String(e.vals[i]); lst.appendChild(li); });
-    var cl = S.chartLayout(e); $("sl-chart-note").textContent = cl.cutN ? cl.cutN + (cl.cutN === 1 ? " label is" : " labels are") + " shown shortened with ... because the text does not fit. The full text is kept. Make the chart wider or the font smaller." : (cl.shrunk ? "The font is drawn smaller than " + e.size + " so the chart fits." : "");
+    var cl = S.chartLayout(e); $("sl-chart-note").textContent = (cl.skipped ? cl.skipped + (cl.skipped === 1 ? " value is" : " values are") + " zero or negative and not drawn in the pie (the slide says so). " : "") + (cl.cutN ? cl.cutN + (cl.cutN === 1 ? " label is" : " labels are") + " shown shortened with ... because the text does not fit. The full text is kept. Make the chart wider or the font smaller." : (cl.shrunk ? "The font is drawn smaller than " + e.size + " so the chart fits." : ""));
   }
   $("sl-chart-title").addEventListener("input", function () { this.dataset.dirty = "1"; });
   $("sl-chart-title").addEventListener("change", function () { delete this.dataset.dirty; chAct({ op: "title", text: this.value }, "Chart title set."); });

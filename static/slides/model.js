@@ -10,7 +10,7 @@
   // (the slide's own and the master's, unless hidden) keeps a contrast of at least MIN_CONTRAST against it. Text drawn on a shape sits on the shape, so it is not counted.
   var BGS = [["#ffffff", "White"], ["#f4efe6", "Cream"], ["#e6eef7", "Pale blue"], ["#e7f3e9", "Pale green"], ["#fdf1d6", "Pale yellow"], ["#f6e3df", "Pale rose"], ["#1f2430", "Night"], ["#233a4d", "Deep blue"], ["#2e2a24", "Dark brown"], ["#3a2230", "Plum"]], MIN_CONTRAST = 4.5;
   var BG_HEX = BGS.map(function (b) { return b[0]; });
-  var TYPES = ["text", "rect", "ellipse", "image", "table", "chart"], MAX_TBL = 8, MAX_CELL = 60, MAX_PTS = 8, MAX_CAT = 30, MAX_CTITLE = 60, MAX_VAL = 1e9, CKINDS = ["bar", "line"], HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
+  var TYPES = ["text", "rect", "ellipse", "image", "table", "chart"], MAX_TBL = 8, MAX_CELL = 60, MAX_PTS = 8, MAX_CAT = 30, MAX_CTITLE = 60, MAX_VAL = 1e9, CKINDS = ["bar", "line", "area", "pie"], PIE_PAL = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#9c755f"], HASH_RE = /^[0-9a-f]{64}$/, MAX_IMAGES = 20;
   var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   var ID_RE = /^[A-Za-z0-9_-]{1,40}$/, MAX_SNAPSHOT_BYTES = 5000000;
   var seq = 0;
@@ -39,6 +39,7 @@
   function isU(e) { return e.u === true; }
   function isTbl(e) { return e.type === "table"; }
   function isChart(e) { return e.type === "chart"; }
+  function isChart15(e) { return e.type === "chart" && (e.kind === "area" || e.kind === "pie"); }
   function styled(e) { return e.b === true || e.i === true || has(e, "al"); }
   function fixEl(e, inMaster) {
     if (!e || typeof e !== "object" || TYPES.indexOf(e.type) < 0 || typeof e.id !== "string" || !ID_RE.test(e.id)) return null;
@@ -90,7 +91,7 @@
   }
   // returns a clean deck or null; unknown fields are dropped and numbers are clamped
   function validate(d) {
-    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
+    if (!d || typeof d !== "object" || Array.isArray(d) || (has(d, "v") && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].indexOf(d.v) < 0) || !Array.isArray(d.slides) || !d.slides.length || d.slides.length > MAX_SLIDES) return null;
     var TRANS = ["none", "fade"], ids = Object.create(null), out = { v: 1, theme: has(THEMES, d.theme) ? d.theme : "light", slides: [] }, masterEls = [], anyHide = false, anyTrans = false, anyTspeed = false, anySpd = false, anyStyle = false, nImg = 0, anyAnim = false, anyAfter = false, anyBg = false, anyLay = false, outLays = null;
     if (has(d, "lays")) {
       var L0 = d.lays; if (!L0 || typeof L0 !== "object" || Array.isArray(L0)) return null; outLays = {};
@@ -168,6 +169,8 @@
     if (out.slides.some(function (s) { return s.elements.some(isTbl); })) out.v = 13;
     // Version 14 when a chart is used: older code only knows 1 to 13 and refuses 14, so it never drops a chart silently.
     if (out.slides.some(function (s) { return s.elements.some(isChart); })) out.v = 14;
+    // Version 15 when a chart is an area or a pie: code that knows only 1 to 14 refuses 15, so it never reads an area or pie as something else or drops it silently.
+    if (out.slides.some(function (s) { return s.elements.some(isChart15); })) out.v = 15;
     return out;
   }
   // how many text fields in a raw (unvalidated) deck are longer than the limits and so will be shortened
@@ -369,7 +372,7 @@
     var any = n.slides.some(function (s) { return s.hideMaster === true; }), trans = n.slides.some(function (s) { return s.transition === "fade"; }), anim = n.slides.some(function (s) { return s.anim && s.anim.length; }), after = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return x.after === true; }); });
     if (n.master && !n.master.elements.length) delete n.master;
     var sty = n.slides.some(function (s) { return s.elements.some(styled); }) || (n.master && n.master.elements.some(styled));
-    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); var tbl = n.slides.some(function (s) { return s.elements.some(isTbl); }); var cht = n.slides.some(function (s) { return s.elements.some(isChart); }); n.v = cht ? 14 : tbl ? 13 : und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
+    var img = n.slides.some(function (s) { return s.elements.some(isImg); }); var bgs = n.slides.some(function (s) { return !!s.bg; }); var lay = !!n.lays || n.slides.some(function (s) { return !!s.lay; }); var spd = n.slides.some(function (s) { return s.anim && s.anim.some(function (x) { return !!x.spd; }); }); var tsp = n.slides.some(function (s) { return !!s.tspeed; }); var und = n.slides.some(function (s) { return s.elements.some(isU); }) || !!(n.master && n.master.elements.some(isU)); var tbl = n.slides.some(function (s) { return s.elements.some(isTbl); }); var cht = n.slides.some(function (s) { return s.elements.some(isChart); }); var cht15 = n.slides.some(function (s) { return s.elements.some(isChart15); }); n.v = cht15 ? 15 : cht ? 14 : tbl ? 13 : und ? 12 : spd ? 11 : tsp ? 10 : lay ? 9 : bgs ? 8 : after ? 7 : anim ? 6 : img ? 5 : sty ? 4 : trans ? 3 : (n.master || any ? 2 : 1); return n;
   }
   function viaMaster(d, fn, adding) {
     var els = d.master ? d.master.elements : [];
@@ -444,7 +447,7 @@
   function describe(deck, i) { return describeEls(deck.slides[i].elements); }
   function describeEls(els) {
     return els.map(function (e, k) {
-      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : e.type === "table" ? "Table, " + e.cells.length + " by " + e.cells[0].length : e.type === "chart" ? (e.kind === "line" ? "Line" : "Bar") + " chart, " + e.cats.length + (e.cats.length === 1 ? " value" : " values") + (e.title ? ": " + cut(e.title, 40) : "") : "Ellipse";
+      var kind = e.type === "text" ? "Text" : e.type === "rect" ? "Rectangle" : e.type === "image" ? "Picture" : e.type === "table" ? "Table, " + e.cells.length + " by " + e.cells[0].length : e.type === "chart" ? KIND_NAME[e.kind] + " chart, " + e.cats.length + (e.cats.length === 1 ? " value" : " values") + (e.title ? ": " + cut(e.title, 40) : "") : "Ellipse";
       return (k + 1) + ". " + kind + (e.text ? ": " + cut(e.text, 40) : "");
     });
   }
@@ -614,13 +617,46 @@
     var v = Number(x); return isFinite(v) && Math.abs(v) <= MAX_VAL ? (v === 0 ? 0 : v) : null;
   }
   // Exact text of a chart for screen readers and for the list beside it: every label with its stored number in full (not the axis rounding).
-  function chartSummary(e) { return (e.kind === "line" ? "Line" : "Bar") + " chart" + (e.title ? " " + e.title : "") + ". " + e.cats.map(function (c, i) { return (c || "(no label)") + ": " + String(e.vals[i]); }).join("; ") + "."; }
+  var KIND_NAME = { bar: "Bar", line: "Line", area: "Area", pie: "Pie" };
+  function chartSummary(e) { return KIND_NAME[e.kind] + " chart" + (e.title ? " " + e.title : "") + ". " + e.cats.map(function (c, i) { return (c || "(no label)") + ": " + String(e.vals[i]); }).join("; ") + "."; }
   function fitText(t, size, width) {
     var per = Math.max(1, Math.floor(width / (size * 0.55))), a = Array.from(t); if (a.length <= per) return { text: t, cut: false };
     // A shortened text always ends with a dot or "...", so a cut is never silent, even in a very narrow slot.
     return { text: per >= 4 ? a.slice(0, per - 3).join("") + "..." : a.slice(0, per - 1).join("") + ".", cut: true };
   }
+  // Pie: only values above zero make slices, from the top, clockwise, in the fixed palette by point number (so a colour always means the same point). Zero and negative values are not
+  // drawn: the layout carries a footnote that says how many, to be drawn on the slide itself (editor, Present and PDF), and percents are shares of the positive values only.
+  function pieLayout(e) {
+    var n = e.vals.length, fs = Math.max(4, Math.min(e.size, 40)), pos = [], skipped = 0, sum = 0;
+    e.vals.forEach(function (v, i) { if (v > 0) { pos.push(i); sum += v; } else skipped++; });
+    var g, noteTxt = skipped ? "Not drawn: " + skipped + (skipped === 1 ? " value that is" : " values that are") + " zero or negative" : "";
+    function geo() { var th = e.title ? fs * 1.4 : 0, nh = noteTxt ? fs * 1.4 : 0, lw = Math.min(e.w * 0.3, 16 * fs * 0.55), top = e.y + th + 4, bottom = e.y + e.h - nh - 4;
+      g = { th: th, nh: nh, lw: lw, cx: e.x + e.w / 2, cy: (top + bottom) / 2, r: Math.min(e.w / 2 - lw - 8, (bottom - top) / 2 - fs * 1.3) }; }
+    geo(); while (g.r < 20 && fs > 4) { fs -= 1; geo(); }
+    var r = Math.max(1, g.r), out = { fs: fs, shrunk: fs < e.size, kind: "pie", title: null, plot: { x: g.cx - r, y: g.cy - r, w: 2 * r, h: 2 * r }, y0: g.cy, lo: 0, hi: 0, bars: [], pts: [], labels: [], ticks: [], cutN: 0, skipped: skipped, none: !pos.length, note: null, slices: [], cx: g.cx, cy: g.cy, r: r };
+    var ttl = e.title ? fitText(e.title, fs * 1.2, e.w - 8) : null; if (ttl) { out.title = { text: ttl.text, x: e.x + e.w / 2, y: e.y + 4 + fs * 1.2 }; if (ttl.cut) out.cutN++; }
+    if (noteTxt) { var nt = fitText(noteTxt, fs, e.w - 8); out.note = { text: nt.text, x: e.x + e.w / 2, y: e.y + e.h - 6 }; if (nt.cut) out.cutN++; }
+    var a = 0, pt = function (ang, rad) { return { x: g.cx + rad * Math.sin(ang), y: g.cy - rad * Math.cos(ang) }; };
+    pos.forEach(function (i, k) {
+      var frac = e.vals[i] / sum, a0 = a, a1 = k === pos.length - 1 ? 2 * Math.PI : a + frac * 2 * Math.PI, full = pos.length === 1; a = a1;
+      var p0 = pt(a0, r), p1 = pt(a1, r), d = "M" + g.cx + " " + g.cy + " L" + p0.x + " " + p0.y + " A" + r + " " + r + " 0 " + (a1 - a0 > Math.PI ? 1 : 0) + " 1 " + p1.x + " " + p1.y + " Z";
+      var pc = frac * 100, ptxt = pc < 1 ? "<1%" : Math.round(pc) + "%", mid = (a0 + a1) / 2, lp = pt(mid, r + 6), right = Math.sin(mid) >= 0;
+      // The percent always stays: only the label part is cut to make room for it.
+      var cf = fitText(e.cats[i], fs, Math.max(fs * 0.55, g.lw - (ptxt.length + 1) * fs * 0.55)), lb = { text: (cf.text ? cf.text + " " : "") + ptxt, cut: cf.cut }; if (lb.cut) out.cutN++;
+      out.slices.push({ i: i, v: e.vals[i], pct: pc, a0: a0, a1: a1, full: full, d: d, color: PIE_PAL[i % PIE_PAL.length], label: { text: lb.text, x: lp.x, y: lp.y + fs * 0.35, anchor: right ? "start" : "end", cut: lb.cut, right: right } });
+    });
+    // Labels on one side are kept at least one text height apart, moved down, then up if they pass the bottom, so neighbouring thin slices do not print over each other.
+    [true, false].forEach(function (side) {
+      var ls = out.slices.filter(function (q) { return q.label.right === side; }).map(function (q) { return q.label; }).sort(function (p, q) { return p.y - q.y; }), gap = fs * 1.1;
+      for (var k = 1; k < ls.length; k++) if (ls[k].y - ls[k - 1].y < gap) ls[k].y = ls[k - 1].y + gap;
+      var limit = e.y + e.h - (g.nh ? g.nh + 2 : 4); for (var m = ls.length - 1; m >= 0; m--) { var cap = m === ls.length - 1 ? limit : ls[m + 1].y - gap; if (ls[m].y > cap) ls[m].y = cap; }
+      // After the move, each label's x is put just outside the circle at its new height, so a moved label never sits on top of a slice.
+      ls.forEach(function (lb) { var dy = lb.y - fs * 0.35 - g.cy, off = Math.sqrt(Math.max(0, (r + 8) * (r + 8) - dy * dy)); lb.x = g.cx + (side ? 1 : -1) * Math.max(off, 4); });
+    });
+    return out;
+  }
   function chartLayout(e) {
+    if (e.kind === "pie") return pieLayout(e);
     var n = e.vals.length, lo = Math.min(0, Math.min.apply(null, e.vals)), hi = Math.max(0, Math.max.apply(null, e.vals)); if (lo === hi) { lo = 0; hi = 1; }
     var fs = Math.max(4, Math.min(e.size, 40)), tickTxt = [fmtNum(lo), fmtNum(hi)], g;
     function geo() { var th = e.title ? fs * 1.4 : 0, lm = Math.max.apply(null, tickTxt.map(function (t) { return t.length; })) * fs * 0.55 + 8, bh = fs * 1.4; g = { th: th, lm: lm, px: e.x + lm, py: e.y + th + fs / 2 + 4, pw: e.w - lm - 8, ph: e.h - th - bh - fs / 2 - 8 }; }
@@ -639,6 +675,8 @@
       else out.pts.push({ x: cx, y: ypos(v), v: v });
       var lb = fitText(e.cats[i], fs, slot - 4); if (lb.cut) cutN++; out.labels.push({ text: lb.text, x: cx, y: g.py + ph + fs + 4, cut: lb.cut });
     }
+    // Area: the line's points joined to the zero line at the first and last point, so a negative stretch is filled up to zero from below, a positive one down to zero from above.
+    if (e.kind === "area" && out.pts.length) out.area = out.pts.map(function (q) { return [q.x, q.y]; }).concat([[out.pts[n - 1].x, y0], [out.pts[0].x, y0]]);
     out.cutN = cutN; return out;
   }
   var api = { parseNum: parseNum, chartSummary: chartSummary, chartLayout: chartLayout, fmtNum: fmtNum, MAX_PTS: MAX_PTS, MAX_CAT: MAX_CAT, MAX_CTITLE: MAX_CTITLE, MAX_VAL: MAX_VAL, tableLayout: tableLayout, MAX_TBL: MAX_TBL, MAX_CELL: MAX_CELL, MAX_VERS: MAX_VERS, MAX_VER_NAME: MAX_VER_NAME, verName: verName, loadVers: loadVers, versJson: versJson, addVer: addVer, delVer: delVer, verIndex: verIndex, MAX_VER_TOTAL: MAX_VER_TOTAL, verDeck: verDeck, findText: findText, replaceText: replaceText, FIND_MAX: FIND_MAX, MAX_TEXT: MAX_TEXT, layoutSlot: function (d, key, slot) { return layKeys().indexOf(key) < 0 || !layOk(slot) || slot < 0 || slot >= LAYOUTS[key].items.length ? null : slotOf(d, key, slot); }, layKeys: layKeys, bgOf: bgOf, bgUsable: bgUsable, bgReadable: bgReadable, themeConflicts: themeConflicts, takeReject: takeReject, BGS: BGS, MIN_CONTRAST: MIN_CONTRAST, snapBox: snapBox, SNAP: SNAP, autoNext: autoNext, AUTO_MS: AUTO_MS, showStep: showStep, hiddenIds: hiddenIds, animCount: animCount, FX: FX, LAYOUTS: LAYOUTS, countCut: countCut, cut: cut, MAX_NOTES: MAX_NOTES, fmtClock: fmtClock, wrapLines: wrapLines, textHeight: textHeight, showNav: showNav, W: W, H: H, THEMES: THEMES, FILLS: FILLS, MAX_SLIDES: MAX_SLIDES, MAX_EL: MAX_EL, newDeck: newDeck, validate: validate, ops: ops, color: color, textColor: textColor, onFill: onFill, contrast: contrast, loadDeck: loadDeck, describe: describe, describeEls: describeEls, masterOf: masterOf, MAX_MASTER: MAX_MASTER, History: History, copy: copy };
