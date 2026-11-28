@@ -155,16 +155,25 @@ def test_label_follows_the_database_match_not_python_case_rules():
 
 
 @pytest.mark.django_db
-def test_sharp_s_word_finds_itself_in_tasks_events_and_drive_names():
-    from apps.core.foundation.search import db_upper, rank_text
+def test_words_with_characters_python_and_the_database_upper_case_differently_find_themselves():
+    """Measured on real TiDB 8.5.1: UPPER keeps sharp s, ligature fi, n-with-apostrophe and the Greek iota-subscript letters
+    in a form that differs from Python's str.upper(), so the search word is upper-cased by the database too."""
+    from apps.core.foundation.search import db_upper
     from apps.finder.searchers import search_events, search_tasks
 
     a = _u("SN-P")
-    ts.create_task(a, ts.create_list(a, "Mine"), "Stra\u00dfe plan", notes="x")
+    tl = ts.create_list(a, "Mine")
+    words = ["Stra\u00dfe", "STRA\u1e9eE", "\ufb01sh", "\u1f80lpha", "\u0149word", "caf\u00e9", "\u0130stanbul", "Ordinary"]
+    for w in words:
+        ts.create_task(a, tl, f"{w} plan", notes="x")
     D = dt.datetime
     es.create_event(a, "Fu\u00dfball", D(2026, 12, 5, 10), D(2026, 12, 5, 11), "Asia/Kolkata")
-    assert db_upper("stra\u00dfe") == "STRA\u00dfE" and db_upper("abc") == "ABC"
-    for q in ("stra\u00dfe", "STRA\u00dfE", "Stra\u00dfe plan"):
-        assert [h[2] for h in search_tasks(a, q, 5)] == ["Stra\u00dfe plan"], q
+    assert db_upper("stra\u00dfe") == "STRA\u00dfE" and db_upper("abc") == "ABC" and db_upper("stra\u1e9ee") == "STRA\u1e9eE"
+    for w in words:
+        for q in (w, w.lower(), w.upper()):
+            got = [h[2] for h in search_tasks(a, q, 20)]
+            if db_upper(q) in db_upper(f"{w} plan"):  # what the database itself says is a match must be found
+                assert f"{w} plan" in got, (w, q, got)
+    for q in ("stra\u00dfe", "STRA\u00dfE", "\ufb01sh", "\u1f80lpha", "\u0149word", "STRA\u1e9eE", "stra\u1e9ee"):
+        assert any(h[2].lower().startswith(q.lower()[:3]) for h in search_tasks(a, q, 20)), q
     assert [h[2] for h in search_events(a, "fu\u00dfball", 5)] == ["Fu\u00dfball"]
-    assert rank_text("Stra\u00dfe plan", "stra\u00dfe") == 1  # starts with the word

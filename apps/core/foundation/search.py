@@ -8,8 +8,10 @@ returns only id, title and url, so no module can leak object content through sea
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Callable, Iterable, Optional
 
+from django.db import connection
 from django.db.models import Case, IntegerField, Value, When
 
 from apps.core.foundation.permissions import can
@@ -33,15 +35,19 @@ def relevance(name: str, needle: str, *, also_exact: str = ""):
     )  # fmt: skip
 
 
+@lru_cache(maxsize=512)
 def db_upper(text: str) -> str:
-    """Upper-case a search word the way the database's Upper() does for characters whose upper case is several
-    characters in Python (sharp s becomes SS in str.upper()). Those stay as they are, so the word can match itself."""
-    return "".join(c.upper() if len(c.upper()) == 1 else c for c in (text or ""))
+    """The search word upper-cased by the database itself, the same Upper() the searchers apply to the column.
+    Python's str.upper() is not the same function: it turns a sharp s into SS and some ligatures into several letters,
+    which the database does not, so a word containing one could never match itself."""
+    with connection.cursor() as c:
+        c.execute("SELECT UPPER(%s)", [text or ""])
+        return c.fetchone()[0]
 
 
 def rank_text(text: str, query: str) -> int:
     """The same four classes in Python, for merging several queries inside one searcher."""
-    t, q = db_upper(text), db_upper(query)
+    t, q = (text or "").upper(), query.upper()  # ranking only, both sides the same function
     if t == q:
         return 0
     if t.startswith(q):
